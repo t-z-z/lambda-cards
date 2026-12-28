@@ -5,3 +5,4 @@ export_credentials.cfg
 *.tmp
 .nomedia
 addons/godot_mcp/
+build/
