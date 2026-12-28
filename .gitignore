@@ -2,7 +2,6 @@
 /android/
 *.translation
 export_credentials.cfg
-export_presets.cfg
 *.tmp
 .nomedia
 addons/godot_mcp/
