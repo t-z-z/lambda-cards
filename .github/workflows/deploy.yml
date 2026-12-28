@@ -21,14 +21,13 @@ jobs:
           if [ -f export_presets.cfg ]; then
             sed -i 's/thread_support=true/thread_support=false/g' export_presets.cfg || true
           fi
-
       - name: Export Game
         uses: firebelley/godot-export@v6.0.0
         with:
           godot_executable_download_url: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
           godot_export_templates_download_url: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
           relative_project_path: ./
-          relative_export_path: build/web
+          relative_export_path: build     # 原来是 build/web，改成 build
           archive_output: false
 
       - name: Setup Pages
