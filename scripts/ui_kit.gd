@@ -84,13 +84,16 @@ static var PAL: Dictionary = PALETTES.get(ACTIVE_PALETTE, PALETTES["original"])
 static var _fonts: Dictionary = {}
 static var _sb_cache: Dictionary = {}
 
-# 随游戏打包的字体（由系统 Noto Sans CJK SC / Source Code Pro 子集化而来，SIL OFL 1.1）。
-# 覆盖 GB2312 全部汉字、源码中出现的字符以及常用拉丁/希腊/标点/符号，避免目标机器缺字或字重不一致。
+# 随游戏打包的字体（由系统 Noto Sans CJK SC / Source Code Pro / Adwaita Mono 子集化而来，SIL OFL 1.1）。
+# Noto 子集仅保留源码中出现的全部字符、完整 ASCII 与 ©，体积更小；图标符号由 Adwaita Mono 兜底。
 const FONT_SANS_REGULAR: Font = preload("res://assets/fonts/NotoSansCJKsc-Regular.otf")
 const FONT_SANS_MEDIUM: Font = preload("res://assets/fonts/NotoSansCJKsc-Medium.otf")
 const FONT_SANS_BOLD: Font = preload("res://assets/fonts/NotoSansCJKsc-Bold.otf")
 const FONT_MONO_SEMIBOLD: Font = preload("res://assets/fonts/SourceCodePro-Semibold.otf")
 const FONT_MONO_BOLD: Font = preload("res://assets/fonts/SourceCodePro-Bold.otf")
+# Noto Sans CJK SC 不含部分图标符号（↺ ↻ ∘ ◈ ✦），用内置 Adwaita Mono 子集兜底，保证 Web 构建不依赖系统字体。
+const FONT_SYMBOLS_REGULAR: Font = preload("res://assets/fonts/AdwaitaMono-Regular.ttf")
+const FONT_SYMBOLS_BOLD: Font = preload("res://assets/fonts/AdwaitaMono-Bold.ttf")
 
 
 static func c(key: String) -> Color:
@@ -113,22 +116,25 @@ static func mix(c1: Color, c2: Color, t: float) -> Color:
 static func font(weight: int = 400) -> Font:
 	var key: String = "sans_%d" % weight
 	if not _fonts.has(key):
-		var f: Font = FONT_SANS_REGULAR
+		var base: Font = FONT_SANS_REGULAR
 		if weight >= 700:
-			f = FONT_SANS_BOLD
+			base = FONT_SANS_BOLD
 		elif weight >= 600:
-			f = FONT_SANS_MEDIUM
+			base = FONT_SANS_MEDIUM
+		var f := FontVariation.new()
+		f.base_font = base
+		f.fallbacks = [FONT_SYMBOLS_BOLD if weight >= 700 else FONT_SYMBOLS_REGULAR]
 		_fonts[key] = f
 	return _fonts[key]
 
 
-## 等宽字体：用于数字、快捷键、卡牌英文名与符号。中文与符号回退到内置 Noto Sans CJK SC。
+## 等宽字体：用于数字、快捷键、卡牌英文名与符号。中文与符号回退到内置 Noto Sans CJK SC，图标回退到符号字体。
 static func mono(weight: int = 600) -> Font:
 	var key: String = "mono_%d" % weight
 	if not _fonts.has(key):
 		var f := FontVariation.new()
 		f.base_font = FONT_MONO_BOLD if weight >= 700 else FONT_MONO_SEMIBOLD
-		f.fallbacks = [font(weight)]
+		f.fallbacks = [font(weight), FONT_SYMBOLS_BOLD if weight >= 700 else FONT_SYMBOLS_REGULAR]
 		_fonts[key] = f
 	return _fonts[key]
 

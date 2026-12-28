@@ -93,7 +93,7 @@ tests/
   test_runner.gd    无头逻辑测试
   ui_shots.gd       UI 冒烟测试与截图
   *_probe.gd        数值 / 平衡 / 最优解调参脚本
-assets/fonts/       内置 Noto Sans CJK SC 与 Source Code Pro（SIL OFL 1.1）
+assets/fonts/       内置 Noto Sans CJK SC、Source Code Pro 与 Adwaita Mono 图标回退（SIL OFL 1.1）
 addons/godot_mcp/   开发用 MCP 工具插件（非玩法代码）
 ```
 
@@ -101,9 +101,9 @@ addons/godot_mcp/   开发用 MCP 工具插件（非玩法代码）
 
 ## 许可
 
-本项目代码以 [MIT License](LICENSE) 开源，Copyright © 2026 t-z-z。
+本项目代码以 [MITNC-1.1 License](LICENSE) 开源，Copyright © 2026 t-z-z。
 
-内置字体 [Noto Sans CJK SC](https://github.com/notofonts/noto-cjk) 与 [Source Code Pro](https://github.com/adobe-fonts/source-code-pro) 以 SIL Open Font License 1.1 单独授权（不受 MIT 影响），许可文本见 `assets/fonts/`。开发所用的编辑器 / 运行时插件 `addons/godot_mcp/` 不随仓库分发，其许可遵循上游项目。
+内置字体 [Noto Sans CJK SC](https://github.com/notofonts/noto-cjk)、[Source Code Pro](https://github.com/adobe-fonts/source-code-pro) 与 [Adwaita Mono](https://gitlab.gnome.org/GNOME/adwaita-fonts) 以 SIL Open Font License 1.1 单独授权（不受 MITNC 影响），许可文本见 `assets/fonts/`。开发所用的编辑器 / 运行时插件 `addons/godot_mcp/` 不随仓库分发，其许可遵循上游项目。
 
 ## 致谢
 
