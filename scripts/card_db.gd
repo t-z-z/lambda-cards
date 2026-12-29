@@ -35,8 +35,8 @@ const ARITY_LABEL := {
 ## 图鉴顺序同时也是图鉴界面的展示顺序。
 const CARD_ORDER := [
 	"pulse", "aegis", "ember", "mend",
-	"blade", "ward", "twice", "echo", "double",
-	"compose", "burst", "siphon",
+	"blade", "ward", "twice", "echo",
+	"compose", "burst", "siphon", "dot",
 ]
 
 const DECK_RECIPE := {
@@ -48,10 +48,10 @@ const DECK_RECIPE := {
 	"ward": 2,
 	"twice": 2,
 	"echo": 2,
-	"double": 2,
 	"compose": 2,
 	"burst": 2,
 	"siphon": 2,
+	"dot": 2,
 }
 
 const CARDS := {
@@ -111,12 +111,12 @@ const CARDS := {
 		"desc": "触发参数，并使其伤害、护甲、治疗各 +2。\n数值为最终所有效果之和。\n抽牌与体力效果不受影响。",
 		"hint": "参数值 + 2",
 	},
-	"double": {
-		"name": "翻倍", "en": "DOUBLE", "glyph": "×2",
-		"family": UNARY, "arity": ARITY_RIGHT, "cost": 2,
+	"dot": {
+		"name": "点乘", "en": "DOT", "glyph": "·",
+		"family": BINARY, "arity": ARITY_BOTH, "cost": 2,
 		"color": "#f43f5e",
-		"desc": "触发参数，并使其所有效果 ×2。\n数值为最终所有效果之和。\n伤害、护甲、治疗、抽牌与体力都会翻倍。",
-		"hint": "参数值 × 2",
+		"desc": "左右参数同类效果数量相乘，只保留共有类型。\n数值：相乘后所有效果之和。\n例：点乘(脉冲, 脉冲) → 造成 9 点伤害。",
+		"hint": "同类效果相乘",
 	},
 	"compose": {
 		"name": "组合", "en": "COMPOSE", "glyph": "∘",
@@ -245,13 +245,22 @@ static func _add_numeric_ops(ops: Array, add_amount: int) -> Array:
 	return out
 
 
-## 翻倍（以及其它整体倍率效果）：整棵子树产生的全部效果一起按倍率缩放。
-static func _scale_ops(ops: Array, multiplier: int) -> Array:
+## 点乘：按效果类型汇总左右子树，再把两侧都有的类型数量相乘。
+static func _dot_ops(left_ops: Array, right_ops: Array) -> Array:
+	var left_totals: Dictionary = {}
+	var right_totals: Dictionary = {}
+	for op in left_ops:
+		var lt: String = str(op.get("type", ""))
+		left_totals[lt] = int(left_totals.get(lt, 0)) + int(op.get("amount", 0))
+	for op in right_ops:
+		var rt: String = str(op.get("type", ""))
+		right_totals[rt] = int(right_totals.get(rt, 0)) + int(op.get("amount", 0))
 	var out: Array = []
-	for op in ops:
-		var copy: Dictionary = op.duplicate(true)
-		copy["amount"] = int(copy.get("amount", 0)) * multiplier
-		out.append(copy)
+	for kind in ["damage", "block", "heal", "draw", "stamina"]:
+		if left_totals.has(kind) and right_totals.has(kind):
+			var amount: int = int(left_totals[kind]) * int(right_totals[kind])
+			if amount != 0:
+				out.append({"type": kind, "amount": amount})
 	return out
 
 
@@ -316,8 +325,8 @@ static func eval(card_id: String, left: Dictionary = {}, right: Dictionary = {},
 			return _ok(_concat_ops(left["ops"], left["ops"]))
 		"echo":
 			return _ok(_add_numeric_ops(right["ops"], 2))
-		"double":
-			return _ok(_scale_ops(right["ops"], 2))
+		"dot":
+			return _ok(_dot_ops(left["ops"], right["ops"]))
 		"compose":
 			return _ok(_concat_ops(right["ops"], left["ops"]))
 		"burst":

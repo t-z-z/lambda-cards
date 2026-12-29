@@ -24,8 +24,8 @@ const UISurfaceScript := preload("res://scripts/ui_surface.gd")
 const BTN_RULES := Rect2(1344.0, 12.0, 74.0, 32.0)
 const BTN_CODEX := Rect2(1424.0, 12.0, 76.0, 32.0)
 const BTN_RESTART := Rect2(1506.0, 12.0, 78.0, 32.0)
-## 顶栏规则模式切换按钮（标准模式 / 取模模式）。
-const BTN_MODE := Rect2(282.0, 12.0, 138.0, 32.0)
+## 顶栏当前规则模式指示（不可点击；切换规则只在「重开」弹窗中进行）。
+const MODE_INDICATOR := Rect2(282.0, 12.0, 138.0, 32.0)
 
 # 可拖拽调整的三栏/上下布局（默认值保持 1600×900 设计稿比例）。
 const MARGIN := 16.0
@@ -64,7 +64,7 @@ const HINT_ROWS: Array = [
 	["Q / E", "旋转 · 1 体力"],
 	["Space", "结束你的回合"],
 	["F1 / F2", "规则 / 图鉴"],
-	["顶栏模式", "标准 / 取模"],
+	["顶栏重开", "选择规则并重开"],
 	["点击角色面板", "调整类型 / 血量 / 体力"],
 ]
 
@@ -87,8 +87,8 @@ var time: float = 0.0
 var dirty: bool = true
 ## 角色设定（类型 / 血量上限 / 体力上限），跨「再来一局」保留；当前对局内可随时点击左侧角色面板调整。
 var char_setup: Dictionary = {}
-## 规则模式（标准 / 取模），跨「再来一局」保留；点击顶栏模式按钮切换并重开。
-var rule_mode: String = GameState.MODE_STANDARD
+## 规则模式（取模默认 / 有限模式），跨重开保留；只在「重开」弹窗里选择并立即重开。
+var rule_mode: String = GameState.MODE_MODULO
 ## 角色调整弹窗：正在编辑的角色与尚未应用的草稿。
 var char_owner: String = ""
 var char_draft: Dictionary = {}
@@ -401,7 +401,7 @@ func _start_new_game() -> void:
 	toast_text = ""
 	toast_at = -10.0
 	toast_until = -10.0
-	var mode_name: String = "取模模式" if state.is_modulo() else "标准模式"
+	var mode_name: String = "取模模式" if state.is_modulo() else "有限模式"
 	_log("新对局开始（%s）：你（调用者） vs 柯里化幽灵。" % mode_name, UIKit.c("sub"))
 	var p_kind: String = "人机" if state.player.is_ai else "玩家"
 	var e_kind: String = "人机" if state.enemy.is_ai else "玩家"
@@ -841,9 +841,11 @@ func _draw_top_bar(ci: CanvasItem) -> void:
 	var deck_info: String = "对手牌堆 %d  ·  你的牌堆 %d" % [state.enemy.deck.size(), state.player.deck.size()]
 	UIKit.text_r(ci, 1318.0, 33.0, deck_info, 11, UIKit.c("muted"), UIKit.font(400))
 
-	# 规则模式切换（标准 / 取模）：取模模式用紫色高亮，提示当前对局规则不同。
-	var mode_label: String = "模式 · 取模" if state.is_modulo() else "模式 · 标准"
-	_btn(ci, "mode", BTN_MODE, mode_label, "violet" if state.is_modulo() else "ghost", true, "MOD" if state.is_modulo() else "STD", 12)
+	# 当前规则模式指示（不可点击）：取模模式紫色高亮，有限模式青色。
+	var mode_col: Color = UIKit.c("violet") if state.is_modulo() else UIKit.c("cyan")
+	var mode_label: String = "规则 · 取模" if state.is_modulo() else "规则 · 有限模式"
+	UIKit.rounded(ci, MODE_INDICATOR, 11, UIKit.a(mode_col, 0.12), UIKit.a(mode_col, 0.36), 1)
+	UIKit.text_cv(ci, MODE_INDICATOR, mode_label, 12, UIKit.mix(mode_col, Color.WHITE, 0.35), UIKit.font(600))
 	_btn(ci, "rules", BTN_RULES, "规则", "ghost", true, "", 12)
 	_btn(ci, "codex", BTN_CODEX, "图鉴", "ghost", true, "", 12)
 	_btn(ci, "restart", BTN_RESTART, "重开", "ghost", true, "", 12)
@@ -2099,8 +2101,8 @@ func _key_in_overlay(kc: int) -> void:
 			overlay_stack.append("rules")
 		elif kc == KEY_F2:
 			overlay_stack.append("codex")
-	elif top == "confirm" or top == "confirm_mode":
-		if kc == KEY_ESCAPE or accept:
+	elif top == "confirm":
+		if kc == KEY_ESCAPE:
 			overlay_stack.pop_back()
 	elif top == "char":
 		if kc == KEY_ESCAPE:
@@ -2127,12 +2129,6 @@ func _on_hot(key: String) -> void:
 		"restart":
 			_clear_transient()
 			overlay_stack.append("confirm")
-		"mode":
-			_clear_transient()
-			if state != null and state.winner == "" and _game_in_progress():
-				overlay_stack.append("confirm_mode")
-			else:
-				_toggle_rule_mode()
 		"play":
 			_try_play_selected()
 		"rot_right":
@@ -2149,30 +2145,22 @@ func _on_hot(key: String) -> void:
 			_open_char_editor(key.trim_prefix("char_"))
 
 
-## 对局是否已经产生实际进度（用于决定切换规则模式前是否需要确认）。
-func _game_in_progress() -> bool:
-	if state == null:
-		return false
-	if state.round_number > 1:
-		return true
-	var played: int = int(state.cards_played.get("player", 0)) + int(state.cards_played.get("enemy", 0))
-	if played > 0:
-		return true
-	for w in OWNERS:
-		var p: PlayerState = state.get_player(w)
-		if p.hp < p.max_hp or p.block > 0:
-			return true
-	return false
-
-
-## 在标准模式 / 取模模式之间切换并重开对局（角色设定按新模式的血量范围自动收敛）。
-func _toggle_rule_mode() -> void:
-	rule_mode = GameState.MODE_MODULO if rule_mode == GameState.MODE_STANDARD else GameState.MODE_STANDARD
+## 立即以指定规则模式重开对局（规则模式只能从「重开」弹窗切换）。
+func _restart_with_mode(mode: String) -> void:
+	var target: String = GameState.normalize_mode(mode)
+	var changed: bool = target != rule_mode
+	rule_mode = target
 	_start_new_game()
 	if rule_mode == GameState.MODE_MODULO:
-		_say("已切换到取模模式 · 伤害按目标血量上限取模，余数为 0 击破", UIKit.c("violet"), 2.2)
+		if changed:
+			_say("已切换到取模模式 · 伤害按目标血量上限取模，余数为 0 击破", UIKit.c("violet"), 2.2)
+		else:
+			_say("已按取模模式重开 · 伤害按目标血量上限取模", UIKit.c("violet"), 2.0)
 	else:
-		_say("已切换到标准模式 · 生命降至 0 落败", UIKit.c("cyan"), 2.0)
+		if changed:
+			_say("已切换到有限模式 · 生命降至 0 落败", UIKit.c("cyan"), 2.0)
+		else:
+			_say("已按有限模式重开 · 生命降至 0 落败", UIKit.c("cyan"), 2.0)
 
 
 func _press_overlay(key: String) -> void:
@@ -2180,7 +2168,7 @@ func _press_overlay(key: String) -> void:
 		"ov_close":
 			if not overlay_stack.is_empty():
 				var top: String = str(overlay_stack.back())
-				if top == "rules" or top == "codex" or top == "confirm" or top == "confirm_mode":
+				if top == "rules" or top == "codex" or top == "confirm":
 					overlay_stack.pop_back()
 		"ov_codex":
 			overlay_stack.append("codex")
@@ -2194,13 +2182,10 @@ func _press_overlay(key: String) -> void:
 		"ov_cancel":
 			if not overlay_stack.is_empty() and str(overlay_stack.back()) == "confirm":
 				overlay_stack.pop_back()
-		"ov_confirm":
-			_start_new_game()
-		"ov_mode_cancel":
-			if not overlay_stack.is_empty() and str(overlay_stack.back()) == "confirm_mode":
-				overlay_stack.pop_back()
-		"ov_mode_confirm":
-			_toggle_rule_mode()
+		"ov_restart_standard":
+			_restart_with_mode(GameState.MODE_STANDARD)
+		"ov_restart_modulo":
+			_restart_with_mode(GameState.MODE_MODULO)
 		"ov_char_cancel":
 			_close_char_editor(false)
 		"ov_char_apply":
@@ -2892,7 +2877,7 @@ func _open_char_editor(owner: String) -> void:
 func _char_editor_control(key: String) -> void:
 	if char_draft.is_empty() or overlay_stack.is_empty() or str(overlay_stack.back()) != "char":
 		return
-	# 取模模式要求模数（血量上限）至少为 2，标准模式保持 1–99。
+	# 取模模式血量上限为 2–99（模数至少为 2），有限模式为 1–99。
 	var hp_range: Vector2i = GameState.hp_bounds(rule_mode)
 	match key:
 		"ov_char_type_player":
@@ -3055,7 +3040,7 @@ func _draw_char_editor(ci: CanvasItem) -> void:
 
 	# 说明与底部按钮
 	UIKit.text(ci, Vector2(px + 32.0, py + 478.0), "完成后立即继续当前对局（不会重开），设定会沿用到下一局。", 11, UIKit.c("sub"), UIKit.font(400))
-	var hp_note: String = "（取模模式：模数 ≥ 2）" if rule_mode == GameState.MODE_MODULO else "（标准模式）"
+	var hp_note: String = "（取模模式：模数 ≥ 2）" if rule_mode == GameState.MODE_MODULO else "（有限模式）"
 	UIKit.text(ci, Vector2(px + 32.0, py + 496.0), "血量上限 %d–%d%s  ·  体力上限 %d–%d  ·  也可随时再次点击角色面板修改。" % [
 		hp_range.x, hp_range.y, hp_note, GameState.MIN_MAX_STAMINA, GameState.MAX_MAX_STAMINA,
 	], 11, UIKit.c("muted"), UIKit.font(400))
@@ -3080,8 +3065,6 @@ func _draw_overlay(ci: CanvasItem) -> void:
 			_draw_result(ci)
 		"confirm":
 			_draw_confirm(ci)
-		"confirm_mode":
-			_draw_mode_confirm(ci)
 		"char":
 			_draw_char_editor(ci)
 
@@ -3099,10 +3082,10 @@ func _draw_rules(ci: CanvasItem) -> void:
 		["02", "打出一张牌", "只消耗打出的这张牌本身。它的参数（以及参数嵌套的参数）会被触发，但参数牌不会消失；打出的牌进入弃牌堆。", UIKit.c("cyan")],
 		["03", "参数的三种形态", "原子牌不需要参数；一元牌只需要一个参数（左右皆可）；二元牌同时需要左参数与右参数。缺少必需参数或参数无效时，牌面与检视面板会显示原因，且无法打出。", UIKit.c("amber")],
 		["04", "旋转与拖拽", "↻ 右旋让左参数上升为根，↺ 左旋让右参数上升为根；每次旋转消耗 1 点体力，保持中序遍历顺序不变。拖拽卡牌消耗 4 点体力：拖到另一张牌上是两棵子树带着全部参数互换位置；拖到缺参数槽位则整棵子树移过去成为新参数，原位置变为空位。根节点和会拖进自己子树的操作不可用。", UIKit.c("amber")],
-		["05", "回合与资源", "双方默认生命 30、体力上限 12，可随时点击左侧角色面板，调整控制类型（玩家 / 人机）、血量上限（标准 1–99，取模 2–99）与体力上限（1–20）；完成后立即继续当前对局，不会重开。先手起手 6 张、后手起手 8 张，双方首回合不抽牌；此后每回合开始护甲清零、体力回满至体力上限并抽 2 张牌。手牌上限 9 张；牌堆抽空时，弃牌堆会重新洗回牌堆。", UIKit.c("violet")],
+		["05", "回合与资源", "双方默认生命 30、体力上限 12，可随时点击左侧角色面板，调整控制类型（玩家 / 人机）、血量上限（有限模式 1–99，取模模式 2–99）与体力上限（1–20）；完成后立即继续当前对局，不会重开。先手起手 6 张、后手起手 8 张，双方首回合不抽牌；此后每回合开始护甲清零、体力回满至体力上限并抽 2 张牌。手牌上限 9 张；牌堆抽空时，弃牌堆会重新洗回牌堆。", UIKit.c("violet")],
 		["06", "消耗、补牌与卡手重整", "打出的牌移除后，左右参数按中序合并，保留其余所有牌；新牌按层序填入最靠左的空位。回合开始时若手中没有任何原子牌（无法直接打出任何牌），会自动弃掉最左侧的牌并补抽，直到出现原子牌。", UIKit.c("violet")],
-		["07", "取模模式 · 伤害取模", "按目标血量上限取模：每张牌的伤害先合并（双重 / 翻倍等价），扣掉目标护甲后一次性取模。余数为 0 即击破，否则余数成为新生命（1..上限）；溢出伤害会绕回生命，例如 30 血受 33 伤 → 27 血。可连续绕多圈后命中 0。", UIKit.c("coral")],
-		["08", "切换模式", "点击顶栏「模式」按钮在标准 / 取模之间切换（会重开对局）；取模模式的模数至少为 2。默认 30 血时，累计有效伤害恰为 30 的倍数即可击破；血量上限越高，绕回前能承受的伤害越多。", UIKit.c("green")],
+		["07", "取模模式 · 伤害取模（默认）", "默认规则。按目标血量上限取模：每张牌的伤害先合并（如双重等组合产生的多段伤害），扣掉目标护甲后一次性取模。余数为 0 即击破，否则余数成为新生命（1..上限）；溢出伤害会绕回生命，例如 30 血受 33 伤 → 27 血。可连续绕多圈后命中 0。", UIKit.c("coral")],
+		["08", "切换模式", "规则模式只能在顶栏「重开」弹窗中切换：选择「有限模式」或「取模模式」会立即重新开始对局。有限模式血量上限 1–99，取模模式血量上限 2–99（模数至少为 2）。默认 30 血时，累计有效伤害恰为 30 的倍数即可击破；血量上限越高，绕回前能承受的伤害越多。", UIKit.c("green")],
 	]
 	var sx0: float = panel.position.x + 34.0
 	var sx1: float = panel.position.x + 34.0 + 524.0
@@ -3217,41 +3200,42 @@ func _draw_result(ci: CanvasItem) -> void:
 
 
 func _draw_confirm(ci: CanvasItem) -> void:
-	var panel := Rect2(570.0, 330.0, 460.0, 236.0)
+	var panel := Rect2(500.0, 258.0, 600.0, 384.0)
 	ov_panel = panel
 	UIKit.rounded(ci, panel, 20, UIKit.c("overlay_panel"), UIKit.a(UIKit.c("amber"), 0.42), 1)
 	UIKit.circle(ci, Vector2(panel.position.x + 50.0, panel.position.y + 54.0), 21.0, UIKit.a(UIKit.c("amber"), 0.15))
 	UIKit.text_cv(ci, Rect2(panel.position.x + 29.0, panel.position.y + 33.0, 42.0, 42.0), "!", 22, UIKit.c("amber"), UIKit.font(700))
-	UIKit.text(ci, Vector2(panel.position.x + 86.0, panel.position.y + 52.0), "重新开始对局？", 21, UIKit.c("text"), UIKit.font(700))
-	UIKit.text(ci, Vector2(panel.position.x + 86.0, panel.position.y + 78.0), "当前对局进度将丢失。", 13, UIKit.c("sub"), UIKit.font(400))
+	UIKit.text(ci, Vector2(panel.position.x + 86.0, panel.position.y + 52.0), "重新开始对局", 21, UIKit.c("text"), UIKit.font(700))
+	UIKit.text(ci, Vector2(panel.position.x + 86.0, panel.position.y + 78.0), "选择规则模式并立即重开，当前对局进度将丢失。", 13, UIKit.c("sub"), UIKit.font(400))
 	UIKit.line(ci, Vector2(panel.position.x + 30.0, panel.position.y + 102.0), Vector2(panel.end.x - 30.0, panel.position.y + 102.0), Color(1, 1, 1, 0.08), 1.0)
-	var note: String = "对手正在行动，重开会立即中止 AI 回合。" if (busy or state.active == "enemy") and state.winner == "" else "按 Esc / Enter 取消，或点击下方按钮。"
-	UIKit.text(ci, Vector2(panel.position.x + 32.0, panel.position.y + 128.0), note, 12, UIKit.c("muted"), UIKit.font(400))
-	_ov_btn(ci, "ov_cancel", Rect2(panel.position.x + 40.0, panel.end.y - 68.0, 180.0, 44.0), "继续对局", "ghost", 14)
-	_ov_btn(ci, "ov_confirm", Rect2(panel.position.x + 240.0, panel.end.y - 68.0, 180.0, 44.0), "重新开始", "danger", 14)
+	var note: String = "对手正在行动，重开会立即中止 AI 回合。" if (busy or state.active == "enemy") and state.winner == "" else "点击任一模式立即重开；Esc 或下方按钮取消。"
+	UIKit.text(ci, Vector2(panel.position.x + 32.0, panel.position.y + 126.0), note, 12, UIKit.c("muted"), UIKit.font(400))
+	var card_y: float = panel.position.y + 146.0
+	var card_w: float = 254.0
+	var card_h: float = 132.0
+	var std_rect := Rect2(panel.position.x + 34.0, card_y, card_w, card_h)
+	var mod_rect := Rect2(panel.position.x + 34.0 + card_w + 24.0, card_y, card_w, card_h)
+	_ov_restart_card(ci, "ov_restart_standard", std_rect, "有限模式", "生命降至 0 落败\n血量上限 1–99", UIKit.c("cyan"), rule_mode == GameState.MODE_STANDARD)
+	_ov_restart_card(ci, "ov_restart_modulo", mod_rect, "取模模式", "伤害合并后按血量上限取模\n余数为 0 击破 · 血量上限 2–99", UIKit.c("violet"), rule_mode == GameState.MODE_MODULO)
+	var cancel_r := Rect2(panel.position.x + 34.0, panel.end.y - 66.0, 180.0, 42.0)
+	_ov_btn(ci, "ov_cancel", cancel_r, "继续对局", "ghost", 14, "Esc")
+	UIKit.text_r(ci, panel.end.x - 34.0, panel.end.y - 40.0, "默认规则：取模模式", 11, UIKit.c("muted"), UIKit.font(400))
 
 
-func _draw_mode_confirm(ci: CanvasItem) -> void:
-	var target_modulo: bool = rule_mode != GameState.MODE_MODULO
-	var accent: Color = UIKit.c("violet") if target_modulo else UIKit.c("cyan")
-	var panel := Rect2(530.0, 286.0, 540.0, 326.0)
-	ov_panel = panel
-	UIKit.rounded(ci, panel, 20, UIKit.c("overlay_panel"), UIKit.a(accent, 0.48), 1)
-	UIKit.circle(ci, Vector2(panel.position.x + 50.0, panel.position.y + 54.0), 21.0, UIKit.a(accent, 0.15))
-	UIKit.text_cv(ci, Rect2(panel.position.x + 29.0, panel.position.y + 33.0, 42.0, 42.0), "%", 22, accent, UIKit.font(700))
-	UIKit.text(ci, Vector2(panel.position.x + 86.0, panel.position.y + 52.0), "切换到%s？" % ("取模模式" if target_modulo else "标准模式"), 21, UIKit.c("text"), UIKit.font(700))
-	UIKit.text(ci, Vector2(panel.position.x + 86.0, panel.position.y + 78.0), "切换规则模式会重新开始对局，当前进度将丢失。", 13, UIKit.c("sub"), UIKit.font(400))
-	UIKit.line(ci, Vector2(panel.position.x + 30.0, panel.position.y + 104.0), Vector2(panel.end.x - 30.0, panel.position.y + 104.0), Color(1, 1, 1, 0.08), 1.0)
-	var desc: String = ""
-	if target_modulo:
-		desc = "每张牌的伤害合并后先扣护甲，再对目标血量上限取模：余数为 0 即击破，否则余数成为新生命；溢出伤害会绕回生命。取模模式血量上限至少为 2（若当前设为 1 会自动调整为 2）。"
-	else:
-		desc = "伤害先扣护甲再扣生命，生命降至 0 即落败。血量上限可设 1–99。"
-	var lines: Array = UIKit.wrap_text(desc, 12, UIKit.font(400), panel.size.x - 64.0)
-	var ly: float = panel.position.y + 132.0
+func _ov_restart_card(ci: CanvasItem, key: String, rect: Rect2, title: String, desc: String, accent: Color, current: bool) -> void:
+	var hovered: bool = hover_btn == key
+	var bg: Color = UIKit.a(accent, 0.16 if current else 0.07)
+	if hovered:
+		bg = UIKit.a(accent, 0.24)
+	var border: Color = UIKit.a(accent, 0.85 if (hovered or current) else 0.34)
+	UIKit.rounded(ci, rect, 14, bg, border, 2 if (hovered or current) else 1)
+	UIKit.text(ci, Vector2(rect.position.x + 16.0, rect.position.y + 32.0), title, 18, UIKit.mix(accent, Color.WHITE, 0.35), UIKit.font(700))
+	if current:
+		UIKit.pill(ci, Vector2(rect.end.x - 62.0, rect.position.y + 14.0), "当前", 10, accent, UIKit.font(600), 0.2, 7, 19)
+	var dy: float = rect.position.y + 60.0
+	var lines: Array = desc.split("\n")
 	for ln in lines:
-		UIKit.text(ci, Vector2(panel.position.x + 32.0, ly), str(ln), 12, UIKit.a(accent, 0.92), UIKit.font(400))
-		ly += 19.0
-	UIKit.text(ci, Vector2(panel.position.x + 32.0, panel.end.y - 86.0), "按 Esc / Enter 取消，或点击下方按钮。", 11, UIKit.c("muted"), UIKit.font(400))
-	_ov_btn(ci, "ov_mode_cancel", Rect2(panel.position.x + 40.0, panel.end.y - 68.0, 200.0, 44.0), "继续当前对局", "ghost", 14)
-	_ov_btn(ci, "ov_mode_confirm", Rect2(panel.end.x - 40.0 - 200.0, panel.end.y - 68.0, 200.0, 44.0), "切换并重开", "violet" if target_modulo else "primary", 15)
+		UIKit.text(ci, Vector2(rect.position.x + 16.0, dy), str(ln), 11, UIKit.c("sub"), UIKit.font(400))
+		dy += 19.0
+	UIKit.text(ci, Vector2(rect.position.x + 16.0, rect.end.y - 16.0), "立即重开", 11, UIKit.mix(accent, Color.WHITE, 0.2), UIKit.font(600))
+	hot_over[key] = rect

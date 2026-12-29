@@ -26,5 +26,4 @@ Lambda Cards 是 Godot 4.8 的 2D 卡牌对战游戏：手牌按二叉树组织�
 - 逻辑：`godot --headless --path . --script res://tests/test_runner.gd`
 - UI：`godot --path . --script res://tests/ui_shots.gd`（需图形环境，截图存系统缓存目录 `lambda_cards_ui/`）
 - 改 UI 后实际截图检查 1600×900 及缩放窗口下的布局。
-
-`godot` 在PATH中，可以直接使用。
+- 运行测试巨浪费时间，建议只作为最终检验。

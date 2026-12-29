@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_test_draw_reshuffle_and_cap()
 	_test_opening_hand_balance()
 	_test_player_setup_editing()
+	_test_rule_modes()
 	_test_rotate_and_swap_cost()
 	_test_ai_finds_setup()
 	_test_ai_optimal_mode()
@@ -85,8 +86,9 @@ func _make_player(p_key: String, hand: Array = []) -> PlayerState:
 	return p
 
 
-func _make_state(player_hand: Array, enemy_hand: Array, active: String = "player") -> GameState:
+func _make_state(player_hand: Array, enemy_hand: Array, active: String = "player", mode: String = GameState.MODE_MODULO) -> GameState:
 	var s := GameState.new()
+	s.rule_mode = mode
 	s.player = _make_player("player", player_hand)
 	s.enemy = _make_player("enemy", enemy_hand)
 	s.active = active
@@ -182,11 +184,18 @@ func _test_eval_combinators() -> void:
 	_eq(int(r["value"]), 5, "echo(pulse) value")
 	_eq(_sum_ops(r["ops"], "damage"), 5, "echo(pulse) damage 5")
 
-	# double(right = twice(left=pulse)) -> 6 damage x2 = 12
-	r = s_eval.evaluate_node(_node("double", null, _node("twice", _node("pulse"))))
-	_check(bool(r["ok"]), "double(twice(pulse)) ok")
-	_eq(int(r["value"]), 12, "double(twice(pulse)) value")
-	_eq(_sum_ops(r["ops"], "damage"), 12, "double(twice(pulse)) damage 12")
+	# dot(L=pulse, R=pulse) -> 3 x 3 = 9 damage
+	r = s_eval.evaluate_node(_node("dot", _node("pulse"), _node("pulse")))
+	_check(bool(r["ok"]), "dot(pulse, pulse) ok")
+	_eq(int(r["value"]), 9, "dot(pulse, pulse) value")
+	_eq(_sum_ops(r["ops"], "damage"), 9, "dot(pulse, pulse) damage 9")
+	_eq(r["ops"].size(), 1, "dot emits one merged damage op")
+
+	# dot(L=pulse, R=twice(L=pulse)) -> 3 x 6 = 18 damage
+	r = s_eval.evaluate_node(_node("dot", _node("pulse"), _node("twice", _node("pulse"))))
+	_check(bool(r["ok"]), "dot(pulse, twice(pulse)) ok")
+	_eq(int(r["value"]), 18, "dot(pulse, twice(pulse)) value")
+	_eq(_sum_ops(r["ops"], "damage"), 18, "dot(pulse, twice(pulse)) damage 18")
 
 	# echo 只放大数值效果，不影响抽牌 / 体力
 	r = s_eval.evaluate_node(_node("echo", null, _node("ember")))
@@ -242,22 +251,34 @@ func _test_eval_combinators() -> void:
 	_eq(_sum_ops(r["ops"], "damage"), 6, "siphon left value as damage")
 	_eq(_sum_ops(r["ops"], "block"), 6, "siphon right value as block")
 
-	# 翻倍(组合(壁垒, 愈合))：甲 5、疗 4 都应翻倍为甲 10、疗 8
-	# 即使树上还挂着另一个结构子节点（右参数壁垒），单参数牌也统一优先取左子节点。
-	r = s_eval.evaluate_node(_node("double",
-		_node("compose", _node("aegis"), _node("mend")),
-		_node("aegis")))
-	_check(bool(r["ok"]), "double(compose(aegis, mend)) with extra right child ok")
-	_eq(int(r["value"]), 18, "double(compose) value sums block 10 + heal 8 = 18")
-	_eq(_sum_ops(r["ops"], "block"), 10, "double(compose) block 10")
-	_eq(_sum_ops(r["ops"], "heal"), 8, "double(compose) heal 8")
+	# 点乘按同类效果逐项相乘，只保留左右共有的类型：
+	# 伤害 3 x 6 = 18，护甲 5 x 5 = 25，数值为 18 + 25 = 43。
+	r = s_eval.evaluate_node(_node("dot",
+		_node("compose", _node("pulse"), _node("aegis")),
+		_node("compose", _node("twice", _node("pulse")), _node("aegis"))))
+	_check(bool(r["ok"]), "dot(compose(pulse, aegis), compose(twice(pulse), aegis)) ok")
+	_eq(int(r["value"]), 43, "dot multi-effect value sums pointwise products 18 + 25 = 43")
+	_eq(_sum_ops(r["ops"], "damage"), 18, "dot damage is 3 * 6 = 18")
+	_eq(_sum_ops(r["ops"], "block"), 25, "dot block is 5 * 5 = 25")
+	_eq(r["ops"].size(), 2, "dot emits one op per shared effect type")
 
-	# 翻倍作用于整张卡的所有效果，包括抽牌与体力；数值同步为最终效果之和
-	r = s_eval.evaluate_node(_node("double", null, _node("ember")))
-	_check(bool(r["ok"]), "double(ember) ok")
-	_eq(int(r["value"]), 4, "double(ember) value 4")
-	_eq(_sum_ops(r["ops"], "draw"), 2, "double doubles draw effect")
-	_eq(_sum_ops(r["ops"], "stamina"), 2, "double doubles stamina effect")
+	# 没有共有类型时仍可求值，但不产生任何效果。
+	r = s_eval.evaluate_node(_node("dot", _node("pulse"), _node("aegis")))
+	_check(bool(r["ok"]), "dot with no shared effect types is valid")
+	_eq(int(r["value"]), 0, "dot with no shared effect types has value 0")
+	_eq(r["ops"].size(), 0, "dot with no shared effect types emits no ops")
+
+	# 只保留共有类型：右侧额外的护甲不会出现，共有伤害为 3 x 3 = 9。
+	r = s_eval.evaluate_node(_node("dot", _node("pulse"), _node("compose", _node("pulse"), _node("aegis"))))
+	_eq(_sum_ops(r["ops"], "damage"), 9, "dot keeps shared damage type")
+	_eq(_sum_ops(r["ops"], "block"), 0, "dot drops effect types missing on one side")
+
+	# 抽牌与体力同样逐项相乘：dot(twice(ember), ember) -> 抽 2 x 1、体力 2 x 1。
+	r = s_eval.evaluate_node(_node("dot", _node("twice", _node("ember")), _node("ember")))
+	_check(bool(r["ok"]), "dot(twice(ember), ember) ok")
+	_eq(int(r["value"]), 4, "dot(twice(ember), ember) value 4")
+	_eq(_sum_ops(r["ops"], "draw"), 2, "dot multiplies draw effect pointwise")
+	_eq(_sum_ops(r["ops"], "stamina"), 2, "dot multiplies stamina effect pointwise")
 
 	# 回响对多效果参数：数值为最终所有效果之和（护甲 5+2、治疗 4+2）
 	r = s_eval.evaluate_node(_node("echo", null, _node("compose", _node("aegis"), _node("mend"))))
@@ -342,10 +363,16 @@ func _test_invalid_and_ignored_ports() -> void:
 	_check(bool(r["ok"]), "unary prefers left child when both structural children exist")
 	_eq(_sum_ops(r["ops"], "damage"), 6, "twice still deals 6")
 	_check(bool(s_eval.evaluate_node(_node("twice", null, _node("pulse")))["ok"]), "twice accepts only right child")
-	r = s_eval.evaluate_node(_node("double", _node("pulse"), _node("aegis")))
-	_check(bool(r["ok"]), "double prefers left child when both structural children exist")
-	_eq(_sum_ops(r["ops"], "damage"), 6, "double(left=pulse, right=aegis) deals 6 damage")
-	_eq(_sum_ops(r["ops"], "block"), 0, "double(left=pulse, right=aegis) ignores right block")
+	# 二元牌必须同时拥有左右参数，并按 L / R 分别求值。
+	r = _eval_tree(["dot", "pulse"])
+	_check(not bool(r["ok"]), "dot with only left child fails")
+	_eq(str(r["error"]), "缺少右参数", "dot missing right error message")
+	r = s_eval.evaluate_node(_node("dot", null, _node("pulse")))
+	_check(not bool(r["ok"]), "dot with only right child fails")
+	_eq(str(r["error"]), "缺少左参数", "dot missing left error message")
+	r = s_eval.evaluate_node(_node("dot", _node("pulse"), _node("twice", _node("pulse"))))
+	_check(bool(r["ok"]), "binary dot evaluates both structural children")
+	_eq(_sum_ops(r["ops"], "damage"), 18, "dot uses left 3 and right 6 as 18 damage")
 
 	# 原子牌忽略所有子节点
 	var p := _node("pulse", _node("blade"), _node("echo"))
@@ -449,8 +476,8 @@ func _test_tree_removal_and_bfs() -> void:
 	_eq(r.hand_root.right.right.card_id, "twice", "7th BFS node fills RR")
 	r.add_node_bfs(_next_node("echo"))
 	_eq(r.hand_root.left.left.left.card_id, "echo", "8th BFS node fills LLL")
-	r.add_node_bfs(_next_node("double"))
-	_eq(r.hand_root.left.left.right.card_id, "double", "9th BFS node fills LLR")
+	r.add_node_bfs(_next_node("dot"))
+	_eq(r.hand_root.left.left.right.card_id, "dot", "9th BFS node fills LLR")
 	_eq(r.tree_count, 9, "BFS insert count reaches 9")
 
 	# 交换子树：两张牌各自携带全部参数互换位置
@@ -479,7 +506,8 @@ func _test_tree_removal_and_bfs() -> void:
 
 func _test_play_consumes_and_triggers() -> void:
 	print("- play: consume / trigger / discard / tree cleanup")
-	var s := _make_state(["twice", "pulse", "compose", "pulse", "aegis"], ["aegis"])
+	# 有限模式逐段结算伤害，验证两次伤害事件。
+	var s := _make_state(["twice", "pulse", "compose", "pulse", "aegis"], ["aegis"], "player", GameState.MODE_STANDARD)
 	var root: TreeNode = s.player.hand_root
 	# root = twice(L=pulse, R=compose(L=pulse,R=aegis))
 	_eq(s.player.tree_count, 5, "player has 5 cards")
@@ -517,7 +545,8 @@ func _test_play_consumes_and_triggers() -> void:
 
 func _test_block_heal_and_caps() -> void:
 	print("- play: block / heal / lethal")
-	var s := _make_state(["twice", "pulse"], ["aegis"])
+	# 有限模式逐段结算护甲与伤害，验证两次命中分别扣甲与扣血。
+	var s := _make_state(["twice", "pulse"], ["aegis"], "player", GameState.MODE_STANDARD)
 	s.enemy.block = 4
 	var play: Dictionary = s.play_card("player", s.player.hand_root)
 	_check(bool(play["ok"]), "play twice(pulse) into block")
@@ -542,8 +571,8 @@ func _test_block_heal_and_caps() -> void:
 	s3.play_card("player", s3.player.hand_root)
 	_eq(s3.player.block, 5, "aegis grants 5 block")
 
-	# 斩杀与提前停止
-	var s4 := _make_state(["twice", "pulse"], [])
+	# 有限模式斩杀与提前停止
+	var s4 := _make_state(["twice", "pulse"], [], "player", GameState.MODE_STANDARD)
 	s4.enemy.hp = 3
 	var lethal: Dictionary = s4.play_card("player", s4.player.hand_root)
 	_check(bool(lethal["ok"]), "lethal play ok")
@@ -596,11 +625,11 @@ func _test_draw_reshuffle_and_cap() -> void:
 	print("- draw: reshuffle and hand cap")
 	var s := _make_state(["pulse", "aegis", "ember", "mend", "blade", "ward", "twice"], [])
 	s.player.deck = []
-	s.player.discard = ["echo", "double"]
+	s.player.discard = ["echo", "dot"]
 	var drawn: Array = s.draw_cards(s.player, 3)
 	# 洗牌后抽 2 张（弃牌堆共 2 张）；第 3 次无牌可抽
 	_eq(drawn.size(), 2, "drew 2 from reshuffled discard")
-	_check(drawn.has("echo") and drawn.has("double"), "drawn cards are the discarded ones")
+	_check(drawn.has("echo") and drawn.has("dot"), "drawn cards are the discarded ones")
 	_eq(s.player.tree_count, 9, "hand reached 9")
 	_eq(s.player.deck.size(), 0, "deck empty after drawing both")
 	_eq(s.player.discard.size(), 0, "discard moved to deck")
@@ -676,7 +705,7 @@ func _test_player_setup_editing() -> void:
 	_eq(st.player.max_hp, GameState.MAX_MAX_HP, "max hp upper bound")
 	_eq(st.set_max_hp("player", GameState.MAX_MAX_HP), false, "max hp no-op")
 	_eq(st.set_max_hp("player", -9), true, "max hp clamps low")
-	_eq(st.player.max_hp, GameState.MIN_MAX_HP, "max hp lower bound")
+	_eq(st.player.max_hp, GameState.MIN_MOD_MAX_HP, "max hp lower bound in default modulo mode")
 	# 体力上限：同样保持已消耗体力，范围 [0, 上限]
 	st.player.stamina = 8
 	st.player.max_stamina = 12
@@ -693,9 +722,78 @@ func _test_player_setup_editing() -> void:
 	_eq(st.player.max_stamina, GameState.MIN_MAX_STAMINA, "max stamina lower bound")
 	# 导出与跨局沿用
 	var cfg: Dictionary = st.player_setup("player")
-	_eq(int(cfg["max_hp"]), GameState.MIN_MAX_HP, "player_setup exports max hp")
+	_eq(int(cfg["max_hp"]), GameState.MIN_MOD_MAX_HP, "player_setup exports max hp")
 	_eq(int(cfg["max_stamina"]), GameState.MIN_MAX_STAMINA, "player_setup exports max stamina")
 	_check(bool(cfg["is_ai"]) == st.player.is_ai, "player_setup exports controller")
+
+
+func _test_rule_modes() -> void:
+	print("- modes: default modulo / standard / damage wrap")
+	_eq(GameState.new().rule_mode, GameState.MODE_MODULO, "new GameState defaults to modulo")
+	var fresh := GameState.new()
+	_check(fresh.is_modulo(), "default state reports modulo mode")
+	_eq(GameState.normalize_mode(""), GameState.MODE_MODULO, "unknown mode normalizes to modulo")
+	_eq(GameState.normalize_mode(GameState.MODE_STANDARD), GameState.MODE_STANDARD, "standard mode normalizes to standard")
+	_eq(GameState.normalize_mode(GameState.MODE_MODULO), GameState.MODE_MODULO, "modulo mode normalizes to modulo")
+	_eq(GameState.hp_bounds(), Vector2i(GameState.MIN_MOD_MAX_HP, GameState.MAX_MAX_HP), "default hp bounds are modulo bounds")
+	_eq(GameState.hp_bounds(GameState.MODE_STANDARD), Vector2i(GameState.MIN_MAX_HP, GameState.MAX_MAX_HP), "standard hp bounds start at 1")
+	var s := GameState.new()
+	s.new_game(11)
+	_check(s.is_modulo(), "new_game defaults to modulo mode")
+	var s_std := GameState.new()
+	s_std.new_game(11, {}, GameState.MODE_STANDARD)
+	_check(not s_std.is_modulo(), "explicit standard mode is honored")
+	var s_low := GameState.new()
+	s_low.new_game(12, {"player": {"max_hp": 1}}, GameState.MODE_MODULO)
+	_eq(s_low.player.max_hp, 2, "modulo clamps max hp to at least 2")
+	_eq(s_std.set_max_hp("player", 1), true, "standard allows lowering max hp to 1")
+	_eq(s_std.player.max_hp, 1, "standard permits max hp 1")
+
+	# 默认取模：一张牌的多段伤害合并后只结算一次。
+	var mod_state := _make_state(["twice", "pulse"], ["pulse"])
+	var play_m: Dictionary = mod_state.play_card("player", mod_state.player.hand_root)
+	_check(bool(play_m["ok"]), "modulo play twice(pulse) ok")
+	_eq(mod_state.enemy.hp, 24, "modulo 30 - 6 = 24")
+	_eq(play_m["events"].size(), 1, "modulo merges all damage ops into one event")
+	_check(bool(play_m["events"][0].get("modulo", false)), "modulo damage event flagged")
+
+	# 取模模式下护甲在合并伤害后一次扣除。
+	var mod_block := _make_state(["twice", "pulse"], ["pulse"])
+	mod_block.enemy.block = 4
+	var play_mb: Dictionary = mod_block.play_card("player", mod_block.player.hand_root)
+	_eq(mod_block.enemy.block, 0, "modulo block consumed once")
+	_eq(mod_block.enemy.hp, 28, "modulo 6 damage vs 4 block leaves 2 hp loss")
+	_eq(play_mb["events"].size(), 1, "modulo blocked play emits one damage event")
+	_eq(int(play_mb["events"][0]["blocked"]), 4, "modulo event records 4 blocked")
+	_eq(int(play_mb["events"][0]["hp_loss"]), 2, "modulo event records 2 hp loss")
+
+	# 溢出伤害绕回生命而非直接击杀。
+	var mod_wrap := _make_state(["pulse"], [])
+	mod_wrap.enemy.hp = 2
+	var play_wrap: Dictionary = mod_wrap.play_card("player", mod_wrap.player.hand_root)
+	_eq(mod_wrap.enemy.hp, 29, "modulo 2 hp - 3 damage wraps to 29")
+	_eq(mod_wrap.winner, "", "modulo wrap is not lethal")
+	_eq(int(play_wrap["events"][0]["wraps"]), 1, "modulo wrap event records one wrap")
+
+	# 余数为 0 时斩杀。
+	var mod_kill := _make_state(["pulse"], [])
+	mod_kill.enemy.hp = 3
+	var play_kill: Dictionary = mod_kill.play_card("player", mod_kill.player.hand_root)
+	_eq(mod_kill.enemy.hp, 0, "modulo residue 0 kills and sets hp 0")
+	_eq(mod_kill.winner, "player", "modulo residue 0 sets winner")
+	_eq(play_kill["events"].size(), 1, "modulo lethal emits one damage event")
+
+	# 有限模式：伤害不绕回，生命最低为 0。
+	var std_kill := _make_state(["pulse"], [], "player", GameState.MODE_STANDARD)
+	std_kill.enemy.hp = 2
+	std_kill.play_card("player", std_kill.player.hand_root)
+	_eq(std_kill.enemy.hp, 0, "standard lethal clamps hp to 0")
+	_eq(std_kill.winner, "player", "standard lethal sets winner")
+	var dmg_wrap: Dictionary = GameState.resolve_damage(30, 30, 0, 33, true)
+	_eq(int(dmg_wrap["hp_after"]), 27, "resolve_damage modulo 33 damage on 30 hp -> 27")
+	_eq(int(dmg_wrap["wraps"]), 1, "resolve_damage reports one wrap")
+	var dmg_std: Dictionary = GameState.resolve_damage(30, 30, 0, 33, false)
+	_eq(int(dmg_std["hp_after"]), 0, "resolve_damage standard clamps at 0")
 
 
 func _test_rotate_and_swap_cost() -> void:
@@ -811,20 +909,20 @@ func _test_rotate_and_swap_cost() -> void:
 	# 一元牌还没有参数时可补任意一侧；已有参数后不再缺
 	var tp3 := _make_player("player", [])
 	var u_root := TreeNode.new(9201, "compose")
-	var u_double := TreeNode.new(9202, "double")
+	var u_unary := TreeNode.new(9202, "echo")
 	var u_arg := TreeNode.new(9203, "pulse")
-	u_root.left = u_double
+	u_root.left = u_unary
 	u_root.right = u_arg
 	tp3.hand_root = u_root
 	tp3.tree_count = 3
 	st.player = tp3
 	st.player.stamina = max_s
-	_check(bool(st.can_attach("player", u_arg, u_double, "left")["ok"]), "unary card with no argument accepts one")
-	var unary_res: Dictionary = st.attach_card("player", u_arg, u_double, "left")
+	_check(bool(st.can_attach("player", u_arg, u_unary, "left")["ok"]), "unary card with no argument accepts one")
+	var unary_res: Dictionary = st.attach_card("player", u_arg, u_unary, "left")
 	_check(bool(unary_res["ok"]), "attach to unary card ok")
-	_eq(u_double.left, u_arg, "unary card got the moved subtree")
+	_eq(u_unary.left, u_arg, "unary card got the moved subtree")
 	_eq(u_root.right, null, "old sibling slot becomes empty")
-	_check(not bool(st.can_attach("player", u_double, u_double, "left")["ok"]), "cannot attach card to itself")
+	_check(not bool(st.can_attach("player", u_unary, u_unary, "left")["ok"]), "cannot attach card to itself")
 
 
 # ---------------------------------------------------------------------------
@@ -969,6 +1067,30 @@ func _test_ai_optimal_mode() -> void:
 	var s4 := _make_state(["pulse"], ["pulse", "twice", "pulse"], "enemy")
 	var heur_act: Dictionary = AIController.plan_next(s4, "enemy")
 	_eq(str(heur_act.get("type", "")), "rotate", "heuristic mode unchanged by optimal support")
+	AIController.reset_optimal_plan()
+
+	# 点乘：dot(L=twice(pulse), R=pulse) = 6 x 3 = 18 伤害，最优搜索与启发式都应支持。
+	var sd := _make_state(["pulse"], ["dot", "twice", "pulse", "pulse"], "enemy")
+	_check(AIController._should_try_optimal(sd, "enemy"), "dot combo triggers optimal burst estimate")
+	var dot_played: bool = false
+	guard = 0
+	while sd.winner == "" and guard < 20:
+		guard += 1
+		var actd: Dictionary = AIController.plan_next(sd, "enemy", 2, AIController.MODE_OPTIMAL)
+		if str(actd.get("type", "end")) == "end":
+			break
+		if str(actd.get("type", "")) == "play" and str(actd["node"].card_id) == "dot":
+			dot_played = true
+		var resd: Dictionary = _apply_ai_action(sd, "enemy", actd)
+		_check(bool(resd.get("ok", false)), "dot optimal action legal: " + str(actd.get("type", "")))
+	_check(dot_played, "optimal mode plays dot combo")
+	_check(sd.player.hp < 30 or sd.winner == "enemy", "dot combo dealt damage to player")
+	AIController.reset_optimal_plan()
+	var sd_heur := _make_state(["pulse"], ["dot", "twice", "pulse", "pulse"], "enemy")
+	var dot_heur_act: Dictionary = AIController.plan_next(sd_heur, "enemy")
+	_eq(str(dot_heur_act.get("type", "")), "play", "heuristic mode plays dot combo directly")
+	if str(dot_heur_act.get("type", "")) == "play":
+		_eq(str(dot_heur_act["node"].card_id), "dot", "heuristic picks dot combo")
 	AIController.reset_optimal_plan()
 
 

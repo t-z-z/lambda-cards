@@ -8,4 +8,12 @@
 
 为避免体积过大，字体已严格子集化到：`scripts/` 与 `tests/` 中实际出现的所有字符、完整 ASCII 与 `©`（Noto Sans CJK SC 去掉竖排度量与未使用的 OpenType 特性）。
 
-若后续在脚本中新增了当前子集之外的汉字或新图标符号，需要重新生成子集，或把该字符加入子集后重新导入。
+若后续在脚本中新增了当前子集之外的汉字或新图标符号，需要从系统 Noto Sans CJK SC（face 2）重新子集，而不是直接加入完整字体。重新子集时收集 `scripts/` 与 `tests/` 当前全部用字、完整 ASCII 与 `©`，并保留 `ccmp,liga,kern` 特性、去掉竖排表，例如：
+
+```bash
+pyftsubset /usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc \
+  --font-number=2 --text-file=chars.txt --layout-features='ccmp,liga,kern' \
+  --drop-tables+=vhea,vmtx,VORG,GDEF --output-file=NotoSansCJKsc-Regular.otf
+```
+
+这样只打包实际用字，新增字符时还会顺带剔除已不再使用的旧字形，文件体积不会膨胀。替换 OTF 后运行 `godot --headless --path . --import` 刷新导入缓存。

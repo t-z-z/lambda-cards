@@ -12,10 +12,10 @@ extends RefCounted
 ##  - 先手起手 6 张，后手起手 8 张；双方首回合不抽牌，此后每回合开始抽 2 张。
 ##
 ## 规则模式：
-##  - 标准模式（standard）：生命降至 0 即落败。
-##  - 取模模式（modulo）：一张牌结算时先合并它的全部伤害，扣除目标护甲后，
+##  - 取模模式（modulo，默认）：一张牌结算时先合并它的全部伤害，扣除目标护甲后，
 ##    对目标血量上限取模：新生命 = (旧生命 - 剩余伤害) mod 上限；余数为 0 即斩杀，
 ##    否则余数就是新生命（落在 1..上限 内）。溢出伤害不会直接杀死目标，而是绕回生命。
+##  - 有限模式（standard）：生命降至 0 即落败。
 
 const MAX_HP := 30
 const MAX_STAMINA := 12
@@ -39,8 +39,8 @@ const SWAP_COST := DRAG_COST
 var player: PlayerState = null
 var enemy: PlayerState = null
 var active: String = "player"
-## 规则模式："standard"（标准）或 "modulo"（按血量上限取模）。
-var rule_mode: String = MODE_STANDARD
+## 规则模式："standard"（有限模式）或 "modulo"（按血量上限取模，默认）。
+var rule_mode: String = MODE_MODULO
 ## 玩家回合序号，从 1 开始。
 var round_number: int = 0
 ## "" 表示未分胜负；否则为 "player" / "enemy"。
@@ -65,9 +65,9 @@ static func default_setup() -> Dictionary:
 	}
 
 
-## 规范化规则模式名称：未知取值一律回退到标准模式。
+## 规范化规则模式名称：未知取值一律回退到默认的取模模式。
 static func normalize_mode(mode: String) -> String:
-	return MODE_MODULO if mode == MODE_MODULO else MODE_STANDARD
+	return MODE_STANDARD if mode == MODE_STANDARD else MODE_MODULO
 
 
 ## 当前模式是否为取模模式。
@@ -76,13 +76,13 @@ func is_modulo() -> bool:
 
 
 ## 指定模式下允许设置的血量上限范围（取模模式模数至少为 2）。
-static func hp_bounds(mode: String = MODE_STANDARD) -> Vector2i:
-	if mode == MODE_MODULO:
-		return Vector2i(MIN_MOD_MAX_HP, MAX_MAX_HP)
-	return Vector2i(MIN_MAX_HP, MAX_MAX_HP)
+static func hp_bounds(mode: String = MODE_MODULO) -> Vector2i:
+	if mode == MODE_STANDARD:
+		return Vector2i(MIN_MAX_HP, MAX_MAX_HP)
+	return Vector2i(MIN_MOD_MAX_HP, MAX_MAX_HP)
 
 
-func new_game(seed_value: int = -1, setup: Dictionary = {}, mode: String = MODE_STANDARD) -> void:
+func new_game(seed_value: int = -1, setup: Dictionary = {}, mode: String = MODE_MODULO) -> void:
 	if seed_value >= 0:
 		rng.seed = seed_value
 	else:
@@ -302,7 +302,7 @@ func can_play_node(who: String, node: TreeNode) -> Dictionary:
 
 
 ## 结算一次伤害（只读工具，不修改状态）。raw 是伤害牌合并后的总伤害，block 是目标当前护甲。
-## 标准模式：伤害先扣护甲，再扣除生命（最低 0，到 0 即斩杀）。
+## 有限模式：伤害先扣护甲，再扣除生命（最低 0，到 0 即斩杀）。
 ## 取模模式：伤害先扣护甲，再把剩余伤害一次性对 max_hp 取模；
 ##   余数为 0 即斩杀（hp_after = 0），否则余数就是新生命（1..max_hp-1）。
 ##   hp_loss = 旧生命 - 新生命，绕回时可能为负；overflow = 超出旧生命的那部分伤害。
@@ -365,7 +365,7 @@ func play_card(who: String, node: TreeNode) -> Dictionary:
 	var events: Array = []
 	var ops: Array = result["ops"]
 	if rule_mode == MODE_MODULO:
-		# 取模模式：先把整张牌的全部伤害合并（双重 / 翻倍等组合产生的多段伤害等价），
+		# 取模模式：先把整张牌的全部伤害合并（双重等组合产生的多段伤害等价），
 		# 其余效果按原顺序结算，最后把合并后的伤害一次性对目标血量上限取模。
 		var total_raw: int = 0
 		for op in ops:

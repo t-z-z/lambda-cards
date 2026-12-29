@@ -154,7 +154,7 @@ static func estimate_play(state: GameState, who: String, node: TreeNode) -> Dict
 	var drawn_so_far: int = 0
 	var has_more_cards: bool = true
 	var modulo: bool = state.is_modulo()
-	# 取模模式：一张牌的全部伤害先合并，最后统一结算一次；标准模式保持逐段结算。
+	# 取模模式：一张牌的全部伤害先合并，最后统一结算一次；有限模式保持逐段结算。
 	var total_raw_dmg: int = 0
 	if modulo:
 		for op in result["ops"]:
@@ -349,6 +349,8 @@ static func _plan_modulo_win_probe(state: GameState, who: String) -> Dictionary:
 			reset_optimal_plan()
 			return {}
 		_opt_cursor += 1
+		if str(act.get("type", "")) == "play":
+			act["lethal"] = true
 		return act
 	if _opt_active:
 		reset_optimal_plan()
@@ -367,7 +369,10 @@ static func _plan_modulo_win_probe(state: GameState, who: String) -> Dictionary:
 	var raw_plan: Array = result.get("plan", [])
 	if raw_plan.is_empty():
 		return {}
-	return _cache_optimal_plan(state, who, fp, raw_plan)
+	var first: Dictionary = _cache_optimal_plan(state, who, fp, raw_plan)
+	if str(first.get("type", "")) == "play":
+		first["lethal"] = true
+	return first
 
 
 ## 当前回合标识：用于保证取模启发式的斩杀探测每回合最多一次（每回合双方各行动一次）。

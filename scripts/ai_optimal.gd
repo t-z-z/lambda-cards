@@ -32,23 +32,23 @@ const C_BLADE := 4
 const C_WARD := 5
 const C_TWICE := 6
 const C_ECHO := 7
-const C_DOUBLE := 8
+const C_DOT := 8
 const C_COMPOSE := 9
 const C_BURST := 10
 const C_SIPHON := 11
 
 const CARD_IDS := [
 	"pulse", "aegis", "ember", "mend", "blade", "ward",
-	"twice", "echo", "double", "compose", "burst", "siphon",
+	"twice", "echo", "dot", "compose", "burst", "siphon",
 ]
 const CARD_CHARS := ["p", "a", "e", "m", "b", "w", "t", "c", "d", "o", "r", "s"]
 const CARD_COST := [1, 1, 0, 1, 2, 1, 2, 1, 2, 1, 2, 1]
 const CARD_CODE_BY_ID := {
 	"pulse": 0, "aegis": 1, "ember": 2, "mend": 3, "blade": 4, "ward": 5,
-	"twice": 6, "echo": 7, "double": 8, "compose": 9, "burst": 10, "siphon": 11,
+	"twice": 6, "echo": 7, "dot": 8, "compose": 9, "burst": 10, "siphon": 11,
 }
 # 0 = 原子，1 = 一元，2 = 二元。
-const CARD_KIND := [0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2]
+const CARD_KIND := [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2]
 
 const OP_DAMAGE := 0
 const OP_BLOCK := 1
@@ -653,9 +653,6 @@ static func _build_upper_bound(me: PlayerState) -> void:
 						C_ECHO:
 							ed = ad + 2
 							ev = av + 6
-						C_DOUBLE:
-							ed = ad * 2
-							ev = av * 2
 			else:
 				if rem != 0:
 					var left_mask: int = (rem - 1) & rem
@@ -678,6 +675,9 @@ static func _build_upper_bound(me: PlayerState) -> void:
 								C_SIPHON:
 									cd = lv
 									cv = lv + rv
+								C_DOT:
+									cd = ld * rd
+									cv = lv * rv
 							if cv > ev:
 								ev = cv
 							if cd > ed:
@@ -775,7 +775,7 @@ static func _damage_upper_bound(st: SState) -> int:
 	var cap: int = st.foe_hp + st.foe_block
 	var mask: int = _mask_for(st)
 	if mask < 0:
-		# 有余烬就可能继续抽牌，牌堆里的牌也可能加入手牌；标准模式保守地退回硬上限。
+		# 有余烬就可能继续抽牌，牌堆里的牌也可能加入手牌；有限模式保守地退回硬上限。
 		return 0x7FFFFFFF if _rule_modulo else cap
 	var s: int = clampi(st.stamina, 0, MAX_STAMINA)
 	var bound: int = int(_ub_seq_by_stamina[s][mask])
@@ -937,8 +937,6 @@ static func _eval_all(st: SState, out = null) -> Array:
 						heal = ah + has_h * 2
 						draw = adr
 						stam = ast
-					C_DOUBLE:
-						v = av * 2; dmg = ad * 2; blk = ab * 2; heal = ah * 2; draw = adr * 2; stam = ast * 2
 		else:
 			var ls: int = int(left[s])
 			var rs: int = int(right[s])
@@ -958,6 +956,13 @@ static func _eval_all(st: SState, out = null) -> Array:
 				heal = int(ev_heal[ls]) + int(ev_heal[rs]) * 2
 				draw = int(ev_draw[ls]) + int(ev_draw[rs]) * 2
 				stam = int(ev_stam[ls]) + int(ev_stam[rs]) * 2
+			elif code == C_DOT:
+				dmg = int(ev_dmg[ls]) * int(ev_dmg[rs])
+				blk = int(ev_blk[ls]) * int(ev_blk[rs])
+				heal = int(ev_heal[ls]) * int(ev_heal[rs])
+				draw = int(ev_draw[ls]) * int(ev_draw[rs])
+				stam = int(ev_stam[ls]) * int(ev_stam[rs])
+				v = dmg + blk + heal + draw + stam
 			else:
 				v = int(ev_v[ls]) + int(ev_v[rs])
 				dmg = int(ev_v[ls])

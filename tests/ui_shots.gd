@@ -64,6 +64,19 @@ func _click(pos: Vector2, settle: float = 0.12) -> void:
 	await _wait(settle)
 
 
+func _click_ov(key: String, settle: float = 0.16) -> bool:
+	for i in range(30):
+		if board.hot_over.has(key):
+			break
+		await process_frame
+	if not board.hot_over.has(key):
+		_check(false, "overlay button registered: " + key)
+		return false
+	var r: Rect2 = board.hot_over[key]
+	await _click(r.get_center(), settle)
+	return true
+
+
 func _key(kc: int) -> void:
 	for pressed in [true, false]:
 		var ev := InputEventKey.new()
@@ -101,6 +114,7 @@ func _run() -> void:
 	root.add_child(board)
 	await _wait(0.9)
 	await _shot("01_start")
+	_check(board.rule_mode == GameState.MODE_MODULO and board.state.is_modulo(), "default rule mode is modulo")
 	_check(board.state.player.tree_count == 6, "first player starts with 6 cards, got %d" % board.state.player.tree_count)
 	_check(board.state.enemy.tree_count == 8, "second player starts with 8 cards, got %d" % board.state.enemy.tree_count)
 
@@ -118,7 +132,7 @@ func _run() -> void:
 	await _shot("03_selected")
 
 	# --- 选中一张缺参数牌，查看错误提示 ---
-	var bad_info: Dictionary = _find_any(["double", "echo", "burst", "compose", "siphon", "blade", "twice", "ward"])
+	var bad_info: Dictionary = _find_any(["dot", "echo", "burst", "compose", "siphon", "blade", "twice", "ward"])
 	var want_bad: bool = false
 	if not bad_info.is_empty():
 		var node_b = board.state.player.find_node(int(bad_info["uid"]))
@@ -317,9 +331,16 @@ func _run() -> void:
 	await _key(KEY_ESCAPE)
 	await _wait(0.1)
 	await _click(Vector2(1545, 28), 0.2)
+	_check(not board.overlay_stack.is_empty() and board.overlay_stack.back() == "confirm", "restart opens mode selection modal")
+	_check(board.hot_over.has("ov_restart_standard") and board.hot_over.has("ov_restart_modulo"), "restart modal offers both rule modes")
 	await _shot("13_confirm")
 	await _key(KEY_ESCAPE)
 	await _wait(0.15)
+	_check(board.overlay_stack.is_empty(), "Escape cancels restart modal")
+	# 顶栏不再有可点击的模式切换按钮：点击原模式按钮位置不会打开弹窗或切换模式。
+	var mode_before: String = board.rule_mode
+	await _click(Vector2(350, 28), 0.15)
+	_check(board.overlay_stack.is_empty() and board.rule_mode == mode_before, "top bar mode area is not a toggle")
 
 	# --- 结束回合，让 AI 行动 ---
 	await _mouse_move(Vector2(1000, 300))
@@ -357,7 +378,17 @@ func _run() -> void:
 				killer = nd
 				break
 		if killer != null:
-			board.state.enemy.hp = 1
+			# 默认取模模式下，把目标生命设为伤害对血量上限的余数（0 视为满血）即可命中归零。
+			var killer_dmg: int = 0
+			var killer_chk: Dictionary = board.state.can_play_node("player", killer)
+			for op in killer_chk["result"].get("ops", []):
+				if str(op.get("type", "")) == "damage":
+					killer_dmg += int(op.get("amount", 0))
+			var target_mod: int = board.state.enemy.max_hp
+			var lethal_hp: int = killer_dmg % target_mod
+			if lethal_hp == 0:
+				lethal_hp = target_mod
+			board.state.enemy.hp = lethal_hp
 			board.state.enemy.block = 0
 			await _click(_node_pos("player", killer.uid), 0.25)
 			await _key(KEY_ENTER)
@@ -372,6 +403,27 @@ func _run() -> void:
 			await _shot("18_restarted")
 		else:
 			print("[skip] lethal test (no playable damaging card)")
+
+	# --- 重开弹窗切换规则并立即重开 ---
+	if not board.overlay_stack.is_empty():
+		await _key(KEY_ESCAPE)
+		await _wait(0.1)
+	var state_before_mode: GameState = board.state
+	await _click(Vector2(1545, 28), 0.2)
+	await _click_ov("ov_restart_standard", 0.25)
+	_check(board.state != state_before_mode, "standard restart creates a new game immediately")
+	_check(board.rule_mode == GameState.MODE_STANDARD and not board.state.is_modulo(), "restart modal switches to standard mode")
+	_check(board.state.round_number == 1 and board.overlay_stack.is_empty(), "standard restart resets game and closes modal")
+	await _wait(0.8)
+	await _shot("19_standard_restart")
+	var state_before_mod: GameState = board.state
+	await _click(Vector2(1545, 28), 0.2)
+	await _click_ov("ov_restart_modulo", 0.25)
+	_check(board.state != state_before_mod, "modulo restart creates a new game immediately")
+	_check(board.rule_mode == GameState.MODE_MODULO and board.state.is_modulo(), "restart modal switches back to modulo")
+	_check(board.state.round_number == 1 and board.overlay_stack.is_empty(), "modulo restart resets game and closes modal")
+	await _wait(0.8)
+	await _shot("20_modulo_restart")
 	await _wait(0.3)
 	print("=== ui_shots done, fails=%d ===" % fails)
 	quit(1 if fails > 0 else 0)
