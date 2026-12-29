@@ -101,7 +101,8 @@ func _run() -> void:
 	root.add_child(board)
 	await _wait(0.9)
 	await _shot("01_start")
-	_check(board.state.player.tree_count == 8, "start hand should be 6 + 2 = 8, got %d" % board.state.player.tree_count)
+	_check(board.state.player.tree_count == 6, "first player starts with 6 cards, got %d" % board.state.player.tree_count)
+	_check(board.state.enemy.tree_count == 8, "second player starts with 8 cards, got %d" % board.state.enemy.tree_count)
 
 	# --- 悬停 + 选中 ---
 	var pulse_info: Dictionary = _find_card("pulse")
