@@ -9,7 +9,7 @@ extends RefCounted
 ##  - 打出一张牌时只消耗这张牌本身，参数牌不消耗。
 ##  - 抽牌 / 补牌按层序填入最靠左的空位；手牌上限 9 张。
 ##  - 旋转节点消耗 1 点体力；拖拽卡牌（交换位置或补到缺参数的位置）消耗 4 点体力。
-##  - 每回合开始：护甲清零、体力回满、抽 2 张牌。
+##  - 先手起手 6 张，后手起手 8 张；双方首回合不抽牌，此后每回合开始抽 2 张。
 ##
 ## 规则模式：
 ##  - 标准模式（standard）：生命降至 0 即落败。
@@ -98,7 +98,7 @@ func new_game(seed_value: int = -1, setup: Dictionary = {}, mode: String = MODE_
 	player = _make_player("player", "调用者", "CALLER", setup)
 	enemy = _make_player("enemy", "柯里化幽灵", "CURRY", setup)
 	draw_cards(player, START_HAND)
-	draw_cards(enemy, START_HAND)
+	draw_cards(enemy, START_HAND + DRAW_PER_TURN)
 	begin_turn("player")
 
 
@@ -199,6 +199,7 @@ func _next_uid() -> int:
 ## 返回值中的 recycled 记录自动弃置/补牌（卡手重整）的每一步，供界面打印日志。
 func begin_turn(who: String) -> Dictionary:
 	var p: PlayerState = get_player(who)
+	var opening_turn: bool = (who == "player" and round_number == 0) or (who == "enemy" and round_number == 1)
 	active = who
 	p.block = 0
 	p.stamina = p.max_stamina
@@ -207,7 +208,7 @@ func begin_turn(who: String) -> Dictionary:
 	if who == "player":
 		round_number += 1
 	var recycled: Array = _recycle_unplayable_hand(p)
-	var drawn: Array = draw_cards(p, DRAW_PER_TURN)
+	var drawn: Array = [] if opening_turn else draw_cards(p, DRAW_PER_TURN)
 	return {"who": who, "drawn": drawn, "recycled": recycled, "round": round_number}
 
 

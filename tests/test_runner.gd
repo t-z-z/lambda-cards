@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_test_block_heal_and_caps()
 	_test_ember_draw_and_stamina()
 	_test_draw_reshuffle_and_cap()
+	_test_opening_hand_balance()
 	_test_player_setup_editing()
 	_test_rotate_and_swap_cost()
 	_test_ai_finds_setup()
@@ -615,6 +616,19 @@ func _test_draw_reshuffle_and_cap() -> void:
 	_eq(d2, ["pulse"], "draw fills the freed slot")
 	_eq(s.player.tree_count, 9, "hand back to 9")
 	_eq(s.player.tree_count, _count_nodes(s.player.hand_root), "tree_count consistent")
+
+
+func _test_opening_hand_balance() -> void:
+	print("- state: opening hand balance")
+	var s := GameState.new()
+	s.new_game(7)
+	_eq(s.player.tree_count, GameState.START_HAND, "first player starts with 6 cards")
+	_eq(s.enemy.tree_count, GameState.START_HAND + GameState.DRAW_PER_TURN, "second player starts with 2 extra cards")
+	var enemy_turn: Dictionary = s.begin_turn("enemy")
+	_eq(enemy_turn["drawn"].size(), 0, "second player's opening turn does not draw again")
+	_eq(s.enemy.tree_count, GameState.START_HAND + GameState.DRAW_PER_TURN, "second player's opening hand remains 8")
+	s.begin_turn("player")
+	_eq(s.player.tree_count, GameState.START_HAND + GameState.DRAW_PER_TURN, "normal draws start after both opening turns")
 
 
 func _test_player_setup_editing() -> void:
