@@ -36,7 +36,7 @@ const ARITY_LABEL := {
 const CARD_ORDER := [
 	"pulse", "aegis", "ember", "mend",
 	"blade", "ward", "twice", "echo",
-	"compose", "burst", "siphon", "dot",
+	"compose", "burst", "siphon", "mul",
 ]
 
 const DECK_RECIPE := {
@@ -51,7 +51,7 @@ const DECK_RECIPE := {
 	"compose": 2,
 	"burst": 2,
 	"siphon": 2,
-	"dot": 2,
+	"mul": 2,
 }
 
 const CARDS := {
@@ -80,7 +80,7 @@ const CARDS := {
 		"name": "愈合", "en": "MEND", "glyph": "✚",
 		"family": ATOM, "arity": ARITY_NONE, "cost": 1,
 		"color": "#fb7185",
-		"desc": "回复 4 点生命。\n治疗不会超过生命上限。",
+		"desc": "回复 4 点生命。\n有限模式不超过生命上限；取模模式超出上限会按上限回绕。",
 		"hint": "数值 4",
 	},
 	"blade": {
@@ -111,12 +111,12 @@ const CARDS := {
 		"desc": "触发参数，并使其伤害、护甲、治疗各 +2。\n数值为最终所有效果之和。\n抽牌与体力效果不受影响。",
 		"hint": "参数值 + 2",
 	},
-	"dot": {
-		"name": "点乘", "en": "DOT", "glyph": "·",
+	"mul": {
+		"name": "乘法", "en": "MUL", "glyph": "×",
 		"family": BINARY, "arity": ARITY_BOTH, "cost": 2,
 		"color": "#f43f5e",
-		"desc": "左右参数同类效果数量相乘，只保留共有类型。\n数值：相乘后所有效果之和。\n例：点乘(脉冲, 脉冲) → 造成 9 点伤害。",
-		"hint": "同类效果相乘",
+		"desc": "左右参数相同类型的效果数值相乘，只保留共有类型。\n没有共有类型则无效果（数值 0）。\n例：乘法(脉冲, 脉冲) → 造成 9 点伤害。",
+		"hint": "同类数值相乘",
 	},
 	"compose": {
 		"name": "组合", "en": "COMPOSE", "glyph": "∘",
@@ -245,8 +245,9 @@ static func _add_numeric_ops(ops: Array, add_amount: int) -> Array:
 	return out
 
 
-## 点乘：按效果类型汇总左右子树，再把两侧都有的类型数量相乘。
-static func _dot_ops(left_ops: Array, right_ops: Array) -> Array:
+## 乘法：按效果类型汇总左右子树，共有类型的数值相乘；
+## 只在一侧出现的类型直接丢弃（相当于乘以 0，不产生效果）。
+static func _mul_ops(left_ops: Array, right_ops: Array) -> Array:
 	var left_totals: Dictionary = {}
 	var right_totals: Dictionary = {}
 	for op in left_ops:
@@ -325,8 +326,8 @@ static func eval(card_id: String, left: Dictionary = {}, right: Dictionary = {},
 			return _ok(_concat_ops(left["ops"], left["ops"]))
 		"echo":
 			return _ok(_add_numeric_ops(right["ops"], 2))
-		"dot":
-			return _ok(_dot_ops(left["ops"], right["ops"]))
+		"mul":
+			return _ok(_mul_ops(left["ops"], right["ops"]))
 		"compose":
 			return _ok(_concat_ops(right["ops"], left["ops"]))
 		"burst":

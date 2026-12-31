@@ -410,7 +410,7 @@ func _start_new_game() -> void:
 		e_kind, state.enemy.max_hp, state.enemy.max_stamina,
 	], UIKit.c("muted"))
 	if state.is_modulo():
-		_log("取模规则：每张牌的伤害合并后先扣护甲，再对目标血量上限取模；余数为 0 击破，否则余数成为新生命（溢出伤害绕回）。", UIKit.c("violet"))
+		_log("取模规则：每张牌的伤害合并后先扣护甲，再对目标血量上限取模；余数为 0 击破，否则余数成为新生命（溢出伤害绕回）。治疗同样按自身血量上限取模回绕，余数为 0 视为满血。", UIKit.c("violet"))
 	_log("起手：先手 6 张、后手 8 张；双方首回合不抽牌，此后每回合开始抽 2 张。", UIKit.c("sub"))
 	_log("单击选中并查看求值预览，双击或 Enter 打出。", UIKit.c("muted"))
 	log_anim = 0.0
@@ -1198,12 +1198,16 @@ func _draw_inspector(ci: CanvasItem) -> void:
 		if shown < lines.size() and row_y + 12.0 <= max_bottom:
 			UIKit.text(ci, Vector2(x + 19.0, row_y + 10.0), "… 另外 %d 个效果（共 %d 个）" % [lines.size() - shown, lines.size()], 10, UIKit.c("muted"), UIKit.font(400))
 			row_y += 16.0
-		# 取模模式：在效果预览下方显示这张牌结算后的目标生命（含护甲、绕回与击破提示）。
+		# 取模模式：在效果预览下方显示这张牌结算后的生命（含护甲、绕回与击破提示）。
 		if state.is_modulo():
 			var total_raw: int = 0
+			var total_heal: int = 0
 			for op in res.get("ops", []):
-				if str(op.get("type", "")) == "damage":
+				var op_type: String = str(op.get("type", ""))
+				if op_type == "damage":
 					total_raw += maxi(0, int(op.get("amount", 0)))
+				elif op_type == "heal":
+					total_heal += maxi(0, int(op.get("amount", 0)))
 			if total_raw > 0:
 				var foe_key: String = state.opponent_of(owner)
 				var foe: PlayerState = state.get_player(foe_key)
@@ -1227,6 +1231,25 @@ func _draw_inspector(ci: CanvasItem) -> void:
 					for pi in range(plines.size()):
 						UIKit.text(ci, Vector2(x + 19.0, row_y + 14.5 + float(pi) * 14.0), str(plines[pi]), 10, UIKit.mix(pcol, Color.WHITE, 0.55), UIKit.font(600))
 					row_y += pbox_h + 4.0
+			if total_heal > 0:
+				var self_p: PlayerState = state.get_player(owner)
+				var hm: Dictionary = GameState.resolve_heal(self_p.hp, self_p.max_hp, total_heal, true)
+				var hp_to_h: int = int(hm["hp_after"])
+				var tail_h: Array = []
+				if int(hm["wraps"]) > 0:
+					tail_h.append("绕回 %d 圈" % int(hm["wraps"]))
+				tail_h.append("mod %d" % self_p.max_hp)
+				var self_lbl: String = "你的生命" if owner == "player" else "对手生命"
+				var hline: String = "%s %d → %d（%s）" % [self_lbl, self_p.hp, hp_to_h, " · ".join(tail_h)]
+				var hcol: Color = UIKit.c("violet") if int(hm["wraps"]) > 0 else UIKit.c("green")
+				var hlines: Array = UIKit.wrap_text(hline, 10, UIKit.font(600), maxf(40.0, inner_w - 22.0))
+				var hbox_h: float = 7.0 + float(hlines.size()) * 14.0
+				if row_y + hbox_h <= max_bottom:
+					UIKit.rounded(ci, Rect2(x, row_y, inner_w, hbox_h), 7, UIKit.a(hcol, 0.13), UIKit.a(hcol, 0.32), 1)
+					UIKit.circle(ci, Vector2(x + 10.0, row_y + 11.0), 2.7, hcol)
+					for hi in range(hlines.size()):
+						UIKit.text(ci, Vector2(x + 19.0, row_y + 14.5 + float(hi) * 14.0), str(hlines[hi]), 10, UIKit.mix(hcol, Color.WHITE, 0.55), UIKit.font(600))
+					row_y += hbox_h + 4.0
 	else:
 		if row_y + 21.0 <= max_bottom:
 			UIKit.rounded(ci, Rect2(x, row_y, inner_w, 21.0), 7, UIKit.a(UIKit.c("coral"), 0.13))
@@ -2153,9 +2176,9 @@ func _restart_with_mode(mode: String) -> void:
 	_start_new_game()
 	if rule_mode == GameState.MODE_MODULO:
 		if changed:
-			_say("已切换到取模模式 · 伤害按目标血量上限取模，余数为 0 击破", UIKit.c("violet"), 2.2)
+			_say("已切换到取模模式 · 伤害与治疗按血量上限取模，伤害余数为 0 击破", UIKit.c("violet"), 2.2)
 		else:
-			_say("已按取模模式重开 · 伤害按目标血量上限取模", UIKit.c("violet"), 2.0)
+			_say("已按取模模式重开 · 伤害与治疗按血量上限取模", UIKit.c("violet"), 2.0)
 	else:
 		if changed:
 			_say("已切换到有限模式 · 生命降至 0 落败", UIKit.c("cyan"), 2.0)
@@ -2625,16 +2648,6 @@ func _log_turn_start(who: String, info: Dictionary) -> void:
 		_log("—— 第 %d 回合 · 你的回合 ——" % state.round_number, accent)
 	else:
 		_log("—— 对手回合 ——", accent)
-	for r in info.get("recycled", []):
-		var disc: String = CardDB.card_name(str(r["discarded"]))
-		var got: Array = r["drawn"]
-		if got.is_empty():
-			_log("%s卡手重整：弃掉最左的「%s」，但已无牌可补。" % [subject, disc], UIKit.c("amber"))
-		else:
-			var gn: Array = []
-			for c in got:
-				gn.append(CardDB.card_name(str(c)))
-			_log("%s卡手重整：弃掉最左的「%s」，补抽「%s」。" % [subject, disc, "、".join(gn)], UIKit.c("amber"))
 	var drawn: Array = info.get("drawn", [])
 	var names: Array = []
 	for c in drawn:
@@ -2649,9 +2662,6 @@ func _log_turn_start(who: String, info: Dictionary) -> void:
 func _fx_turn_start(who: String, info: Dictionary) -> void:
 	var accent: Color = UIKit.c("cyan") if who == "player" else UIKit.c("coral")
 	var anchor: Vector2 = _anchor(who)
-	var recycled: Array = info.get("recycled", [])
-	if not recycled.is_empty():
-		_push_float("卡手重整 ×%d" % recycled.size(), anchor + Vector2(0.0, -38.0), UIKit.c("amber"), 15, 1.2)
 	var drawn: Array = info.get("drawn", [])
 	if not drawn.is_empty():
 		_push_float("回合开始 · 抽 %d 张" % drawn.size(), anchor + Vector2(0.0, -8.0), accent, 15, 1.15)
@@ -2701,7 +2711,19 @@ func _log_play(who: String, card_id: String, res: Dictionary) -> void:
 				_log("%s获得 %d 点护甲（当前 %d）。" % [subject, int(ev["amount"]), int(ev["block"])], UIKit.c("teal"))
 			"heal":
 				var healed: int = int(ev["amount"])
-				if healed > 0:
+				if bool(ev.get("modulo", false)):
+					var old_hp_h: int = int(ev.get("old_hp", 0))
+					var new_hp_h: int = int(ev["hp"])
+					var mod_h: int = int(ev.get("max_hp", 1))
+					var raw_h: int = int(ev.get("raw", 0))
+					var wraps_h: int = int(ev.get("wraps", 0))
+					if wraps_h > 0:
+						_log("%s回复 %d 点生命（溢出治疗按上限 %d 取模，绕回 %d 圈），生命 %d → %d。" % [subject, raw_h, mod_h, wraps_h, old_hp_h, new_hp_h], UIKit.c("violet"))
+					elif raw_h > 0:
+						_log("%s回复 %d 点生命（生命 %d → %d，对上限 %d 取模）。" % [subject, raw_h, old_hp_h, new_hp_h, mod_h], UIKit.c("green"))
+					else:
+						_log("%s没有恢复生命。" % subject, UIKit.c("muted"))
+				elif healed > 0:
 					_log("%s回复 %d 点生命（当前 %d）。" % [subject, healed, int(ev["hp"])], UIKit.c("green"))
 				else:
 					_log("%s的生命已满，治疗没有生效。" % subject, UIKit.c("muted"))
@@ -2745,7 +2767,11 @@ func _emit_play_fx(who: String, card_id: String, from_pos: Vector2, arg_keys: Ar
 				fx_queue.append({"kind": "block", "delay": 0.1 + 0.13 * float(idx), "who": str(ev["who"]), "amount": int(ev["amount"])})
 				idx += 1
 			"heal":
-				fx_queue.append({"kind": "heal", "delay": 0.1 + 0.13 * float(idx), "who": str(ev["who"]), "amount": int(ev["amount"])})
+				fx_queue.append({
+					"kind": "heal", "delay": 0.1 + 0.13 * float(idx), "who": str(ev["who"]), "amount": int(ev["amount"]),
+					"raw": int(ev.get("raw", 0)), "old_hp": int(ev.get("old_hp", 0)), "max_hp": int(ev.get("max_hp", 0)),
+					"wraps": int(ev.get("wraps", 0)), "modulo": bool(ev.get("modulo", false)),
+				})
 				idx += 1
 			"draw":
 				fx_queue.append({"kind": "draw", "delay": 0.1 + 0.13 * float(idx), "who": str(ev["who"]), "cards": ev["cards"]})
@@ -2821,9 +2847,19 @@ func _fire_fx(fx: Dictionary) -> void:
 			var who2: String = str(fx["who"])
 			var anchor3: Vector2 = _anchor(who2)
 			var amt2: int = int(fx["amount"])
-			if amt2 > 0:
+			var is_mod_h: bool = bool(fx.get("modulo", false))
+			var old_hp_h2: int = int(fx.get("old_hp", 0))
+			var new_hp_h2: int = old_hp_h2 + amt2
+			var wraps_h2: int = int(fx.get("wraps", 0))
+			if is_mod_h and wraps_h2 > 0:
+				_spawn_sparks(anchor3 + Vector2(20.0, 0.0), UIKit.c("violet"), 12)
+				_push_float("治疗取模绕回", anchor3 + Vector2(-10.0, -10.0), UIKit.c("violet"), 20, 1.0)
+				_push_float("%d → %d · mod %d" % [old_hp_h2, new_hp_h2, int(fx.get("max_hp", 0))], anchor3 + Vector2(-10.0, -36.0), UIKit.c("violet"), 13, 1.05)
+			elif amt2 > 0:
 				_spawn_sparks(anchor3 + Vector2(20.0, 0.0), UIKit.c("green"), 10)
 				_push_float("+%d 生命" % amt2, anchor3 + Vector2(-10.0, -10.0), UIKit.c("green"), 20, 1.0)
+			elif is_mod_h:
+				_push_float("没有恢复生命", anchor3 + Vector2(-10.0, -10.0), UIKit.c("muted"), 13, 0.85)
 			else:
 				_push_float("生命已满", anchor3 + Vector2(-10.0, -10.0), UIKit.c("muted"), 13, 0.85)
 		"draw":
@@ -3083,8 +3119,8 @@ func _draw_rules(ci: CanvasItem) -> void:
 		["03", "参数的三种形态", "原子牌不需要参数；一元牌只需要一个参数（左右皆可）；二元牌同时需要左参数与右参数。缺少必需参数或参数无效时，牌面与检视面板会显示原因，且无法打出。", UIKit.c("amber")],
 		["04", "旋转与拖拽", "↻ 右旋让左参数上升为根，↺ 左旋让右参数上升为根；每次旋转消耗 1 点体力，保持中序遍历顺序不变。拖拽卡牌消耗 4 点体力：拖到另一张牌上是两棵子树带着全部参数互换位置；拖到缺参数槽位则整棵子树移过去成为新参数，原位置变为空位。根节点和会拖进自己子树的操作不可用。", UIKit.c("amber")],
 		["05", "回合与资源", "双方默认生命 30、体力上限 12，可随时点击左侧角色面板，调整控制类型（玩家 / 人机）、血量上限（有限模式 1–99，取模模式 2–99）与体力上限（1–20）；完成后立即继续当前对局，不会重开。先手起手 6 张、后手起手 8 张，双方首回合不抽牌；此后每回合开始护甲清零、体力回满至体力上限并抽 2 张牌。手牌上限 9 张；牌堆抽空时，弃牌堆会重新洗回牌堆。", UIKit.c("violet")],
-		["06", "消耗、补牌与卡手重整", "打出的牌移除后，左右参数按中序合并，保留其余所有牌；新牌按层序填入最靠左的空位。回合开始时若手中没有任何原子牌（无法直接打出任何牌），会自动弃掉最左侧的牌并补抽，直到出现原子牌。", UIKit.c("violet")],
-		["07", "取模模式 · 伤害取模（默认）", "默认规则。按目标血量上限取模：每张牌的伤害先合并（如双重等组合产生的多段伤害），扣掉目标护甲后一次性取模。余数为 0 即击破，否则余数成为新生命（1..上限）；溢出伤害会绕回生命，例如 30 血受 33 伤 → 27 血。可连续绕多圈后命中 0。", UIKit.c("coral")],
+		["06", "消耗与补牌", "打出的牌移除后，左右参数按中序合并，保留其余所有牌；新牌按层序填入最靠左的空位。", UIKit.c("violet")],
+		["07", "取模模式 · 伤害与治疗取模（默认）", "默认规则。按目标血量上限取模：每张牌的伤害先合并（如双重等组合产生的多段伤害），扣掉目标护甲后一次性取模。余数为 0 即击破，否则余数成为新生命（1..上限）；溢出伤害会绕回生命，例如 30 血受 33 伤 → 27 血。可连续绕多圈后命中 0。治疗也按自身血量上限取模回绕，余数为 0 视为满血，例如 28 血回复 4 → 2 血。", UIKit.c("coral")],
 		["08", "切换模式", "规则模式只能在顶栏「重开」弹窗中切换：选择「有限模式」或「取模模式」会立即重新开始对局。有限模式血量上限 1–99，取模模式血量上限 2–99（模数至少为 2）。默认 30 血时，累计有效伤害恰为 30 的倍数即可击破；血量上限越高，绕回前能承受的伤害越多。", UIKit.c("green")],
 	]
 	var sx0: float = panel.position.x + 34.0
@@ -3216,7 +3252,7 @@ func _draw_confirm(ci: CanvasItem) -> void:
 	var std_rect := Rect2(panel.position.x + 34.0, card_y, card_w, card_h)
 	var mod_rect := Rect2(panel.position.x + 34.0 + card_w + 24.0, card_y, card_w, card_h)
 	_ov_restart_card(ci, "ov_restart_standard", std_rect, "有限模式", "生命降至 0 落败\n血量上限 1–99", UIKit.c("cyan"), rule_mode == GameState.MODE_STANDARD)
-	_ov_restart_card(ci, "ov_restart_modulo", mod_rect, "取模模式", "伤害合并后按血量上限取模\n余数为 0 击破 · 血量上限 2–99", UIKit.c("violet"), rule_mode == GameState.MODE_MODULO)
+	_ov_restart_card(ci, "ov_restart_modulo", mod_rect, "取模模式", "伤害/治疗按上限取模\n伤害余数 0 击破 · 上限 2–99", UIKit.c("violet"), rule_mode == GameState.MODE_MODULO)
 	var cancel_r := Rect2(panel.position.x + 34.0, panel.end.y - 66.0, 180.0, 42.0)
 	_ov_btn(ci, "ov_cancel", cancel_r, "继续对局", "ghost", 14, "Esc")
 	UIKit.text_r(ci, panel.end.x - 34.0, panel.end.y - 40.0, "默认规则：取模模式", 11, UIKit.c("muted"), UIKit.font(400))

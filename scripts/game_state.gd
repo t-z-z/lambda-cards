@@ -15,7 +15,8 @@ extends RefCounted
 ##  - 取模模式（modulo，默认）：一张牌结算时先合并它的全部伤害，扣除目标护甲后，
 ##    对目标血量上限取模：新生命 = (旧生命 - 剩余伤害) mod 上限；余数为 0 即斩杀，
 ##    否则余数就是新生命（落在 1..上限 内）。溢出伤害不会直接杀死目标，而是绕回生命。
-##  - 有限模式（standard）：生命降至 0 即落败。
+##    治疗同样对自身血量上限取模回绕，余数为 0 时视为满血（上限本身）。
+##  - 有限模式（standard）：生命降至 0 即落败，治疗不超过生命上限。
 
 const MAX_HP := 30
 const MAX_STAMINA := 12
@@ -195,8 +196,7 @@ func _next_uid() -> int:
 	return uid_counter
 
 
-## 开始某一方的回合：切换行动方、护甲清零、体力回满、处理卡手重整、抽牌。
-## 返回值中的 recycled 记录自动弃置/补牌（卡手重整）的每一步，供界面打印日志。
+## 开始某一方的回合：切换行动方、护甲清零、体力回满、抽牌。
 func begin_turn(who: String) -> Dictionary:
 	var p: PlayerState = get_player(who)
 	var opening_turn: bool = (who == "player" and round_number == 0) or (who == "enemy" and round_number == 1)
@@ -207,38 +207,8 @@ func begin_turn(who: String) -> Dictionary:
 		p.stamina = maxi(0, p.max_stamina - 2)
 	if who == "player":
 		round_number += 1
-	var recycled: Array = _recycle_unplayable_hand(p)
 	var drawn: Array = [] if opening_turn else draw_cards(p, DRAW_PER_TURN)
-	return {"who": who, "drawn": drawn, "recycled": recycled, "round": round_number}
-
-
-## 手牌里只要有任意一张原子牌（无参数牌），它就一定能被打出。
-func _has_atom_in_hand(p: PlayerState) -> bool:
-	for node in p.all_nodes():
-		if CardDB.get_arity(node.card_id) == CardDB.ARITY_NONE:
-			return true
-	return false
-
-
-## 卡手重整：回合开始时若手牌里没有任何可打出的牌（没有原子牌），
-## 自动弃掉最左侧的牌并补抽 1 张，直到出现原子牌或牌堆耗尽。
-## 这是防止“满手都是缺少参数的函数牌”导致对局卡死的保护规则。
-func _recycle_unplayable_hand(p: PlayerState) -> Array:
-	var recycled: Array = []
-	var guard: int = 0
-	while guard < 48 and p.hand_root != null and not _has_atom_in_hand(p):
-		guard += 1
-		var target: TreeNode = p.hand_root
-		while target.left != null:
-			target = target.left
-		var discarded_id: String = target.card_id
-		p.discard.append(discarded_id)
-		p.remove_node(target)
-		var got: Array = draw_cards(p, 1)
-		recycled.append({"discarded": discarded_id, "drawn": got})
-		if got.is_empty():
-			break
-	return recycled
+	return {"who": who, "drawn": drawn, "round": round_number}
 
 
 ## 抽牌：若牌堆为空则把弃牌堆洗回牌堆；手牌达到上限后不再抽。
@@ -341,6 +311,29 @@ static func resolve_damage(hp: int, max_hp: int, block: int, raw: int, modulo: b
 	}
 
 
+## 结算一次治疗（只读工具，不修改状态）。raw 是治疗牌合并后的总治疗量。
+## 有限模式：治疗不超过生命上限（超出部分浪费）。
+## 取模模式：新生命 = (旧生命 + 治疗) mod 上限；余数为 0 时视为满血（上限本身），
+##   溢出治疗绕回而非浪费。overflow = 超过上限的治疗量；wraps = 绕回的圈数。
+##   amount = 新生命 - 旧生命，绕回时可能为负。
+static func resolve_heal(hp: int, max_hp: int, raw: int, modulo: bool) -> Dictionary:
+	var mod: int = maxi(1, max_hp)
+	var raw_safe: int = maxi(0, raw)
+	if raw_safe <= 0:
+		return {"hp_after": hp, "amount": 0, "overflow": 0, "wraps": 0}
+	if not modulo:
+		var hp_after_std: int = mini(mod, hp + raw_safe)
+		return {"hp_after": hp_after_std, "amount": hp_after_std - hp, "overflow": 0, "wraps": 0}
+	var total: int = hp + raw_safe
+	var overflow: int = maxi(0, total - mod)
+	var wraps: int = 0
+	if overflow > 0:
+		wraps = (overflow + mod - 1) / mod
+	var residue: int = ((total % mod) + mod) % mod
+	var hp_after: int = mod if residue == 0 else residue
+	return {"hp_after": hp_after, "amount": hp_after - hp, "overflow": overflow, "wraps": wraps}
+
+
 ## 打出一张牌并立即结算全部效果。
 ## 返回 { ok, card_id, result, ops, events, winner, stamina_left } 或 { ok:false, reason }。
 func play_card(who: String, node: TreeNode) -> Dictionary:
@@ -378,9 +371,15 @@ func play_card(who: String, node: TreeNode) -> Dictionary:
 					p.block += int(op.get("amount", 0))
 					events.append({"type": "block", "amount": p.block - before_block_m, "who": who, "block": p.block})
 				"heal":
+					var raw_heal_m: int = int(op.get("amount", 0))
 					var before_hp_m: int = p.hp
-					p.hp = min(p.max_hp, p.hp + int(op.get("amount", 0)))
-					events.append({"type": "heal", "amount": p.hp - before_hp_m, "raw": int(op.get("amount", 0)), "who": who, "hp": p.hp})
+					var hm: Dictionary = resolve_heal(p.hp, p.max_hp, raw_heal_m, true)
+					p.hp = int(hm["hp_after"])
+					events.append({
+						"type": "heal", "amount": int(hm["amount"]), "raw": raw_heal_m, "who": who, "hp": p.hp,
+						"old_hp": before_hp_m, "overflow": int(hm["overflow"]), "wraps": int(hm["wraps"]),
+						"modulo": true, "max_hp": p.max_hp,
+					})
 				"draw":
 					var requested_m: int = int(op.get("amount", 0))
 					var drawn_m: Array = draw_cards(p, requested_m)
@@ -427,9 +426,11 @@ func play_card(who: String, node: TreeNode) -> Dictionary:
 					p.block += int(op.get("amount", 0))
 					events.append({"type": "block", "amount": p.block - before_block, "who": who, "block": p.block})
 				"heal":
+					var raw_heal: int = int(op.get("amount", 0))
 					var before_hp: int = p.hp
-					p.hp = min(p.max_hp, p.hp + int(op.get("amount", 0)))
-					events.append({"type": "heal", "amount": p.hp - before_hp, "raw": int(op.get("amount", 0)), "who": who, "hp": p.hp})
+					var hs: Dictionary = resolve_heal(p.hp, p.max_hp, raw_heal, false)
+					p.hp = int(hs["hp_after"])
+					events.append({"type": "heal", "amount": int(hs["amount"]), "raw": raw_heal, "who": who, "hp": p.hp})
 				"draw":
 					var requested: int = int(op.get("amount", 0))
 					var drawn: Array = draw_cards(p, requested)

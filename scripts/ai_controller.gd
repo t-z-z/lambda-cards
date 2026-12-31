@@ -179,8 +179,9 @@ static func estimate_play(state: GameState, who: String, node: TreeNode) -> Dict
 			"block":
 				score += float(int(op.get("amount", 0))) * BLOCK_WEIGHT
 			"heal":
-				var healed: int = min(me.max_hp - hp_after_removal, int(op.get("amount", 0)))
-				hp_after_removal += healed
+				var hr: Dictionary = GameState.resolve_heal(hp_after_removal, me.max_hp, int(op.get("amount", 0)), modulo)
+				var healed: int = int(hr["amount"])
+				hp_after_removal = int(hr["hp_after"])
 				score += float(healed) * HEAL_WEIGHT
 			"draw":
 				if has_more_cards:

@@ -132,7 +132,7 @@ func _run() -> void:
 	await _shot("03_selected")
 
 	# --- 选中一张缺参数牌，查看错误提示 ---
-	var bad_info: Dictionary = _find_any(["dot", "echo", "burst", "compose", "siphon", "blade", "twice", "ward"])
+	var bad_info: Dictionary = _find_any(["mul", "echo", "burst", "compose", "siphon", "blade", "twice", "ward"])
 	var want_bad: bool = false
 	if not bad_info.is_empty():
 		var node_b = board.state.player.find_node(int(bad_info["uid"]))
